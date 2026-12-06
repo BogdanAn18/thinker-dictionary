@@ -1,0 +1,11 @@
+node_modules/
+.expo/
+dist/
+android/
+ios/
+artifacts/
+*.apk
+*.keystore
+*.jks
+*.log
+.DS_Store

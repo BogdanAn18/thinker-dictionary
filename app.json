@@ -1,0 +1,42 @@
+{
+  "expo": {
+    "name": "Словник",
+    "slug": "slovnik",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "scheme": "slovnik",
+    "userInterfaceStyle": "automatic",
+    "icon": "./assets/icon.png",
+    "backgroundColor": "#F7F7F0",
+    "android": {
+      "package": "app.slovnik.dictionary",
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/adaptive-icon.png",
+        "backgroundColor": "#22382C"
+      }
+    },
+    "ios": {
+      "bundleIdentifier": "app.slovnik.dictionary",
+      "supportsTablet": true
+    },
+    "web": {
+      "bundler": "metro",
+      "name": "Словник",
+      "shortName": "Словник",
+      "favicon": "./assets/icon.png"
+    },
+    "plugins": [
+      "expo-sqlite",
+      "expo-notifications",
+      ["expo-sharing", {
+        "android": {
+          "enabled": true,
+          "singleShareMimeTypes": ["text/plain"]
+        },
+        "ios": {
+          "enabled": false
+        }
+      }]
+    ]
+  }
+}
