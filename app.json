@@ -2,7 +2,7 @@
   "expo": {
     "name": "Словник",
     "slug": "slovnik",
-    "version": "1.0.0",
+    "version": "1.0.1",
     "orientation": "portrait",
     "scheme": "slovnik",
     "userInterfaceStyle": "automatic",
@@ -10,6 +10,7 @@
     "backgroundColor": "#F7F7F0",
     "android": {
       "package": "app.slovnik.dictionary",
+      "versionCode": 2,
       "adaptiveIcon": {
         "foregroundImage": "./assets/adaptive-icon.png",
         "backgroundColor": "#22382C"
