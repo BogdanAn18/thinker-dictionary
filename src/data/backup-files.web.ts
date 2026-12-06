@@ -1,10 +1,10 @@
 import type { BackupFile } from './backup-files';
 
-export function pickBackupFile(): Promise<BackupFile | null> {
+export function pickBackupFile(kind: 'backup' | 'text' = 'backup'): Promise<BackupFile | null> {
   return new Promise((resolve, reject) => {
     const input = document.createElement('input');
     input.type = 'file';
-    input.accept = '.json,.csv,application/json,text/csv';
+    input.accept = kind === 'text' ? '.txt,text/plain' : '.json,.csv,application/json,text/csv';
     input.hidden = true;
 
     input.addEventListener('change', () => {

@@ -6,10 +6,13 @@ import { Platform } from 'react-native';
 
 export type BackupFile = { name: string; contents: string };
 
-export async function pickBackupFile(): Promise<BackupFile | null> {
+export async function pickBackupFile(kind: 'backup' | 'text' = 'backup'): Promise<BackupFile | null> {
   const result = await getDocumentAsync({ copyToCacheDirectory: true, multiple: false });
   if (result.canceled) return null;
   const asset = result.assets[0];
+  if (kind === 'text' && !/\.txt$/i.test(asset.name)) {
+    throw new Error('Выберите текстовый файл с расширением .txt.');
+  }
   return { name: asset.name, contents: await new File(asset.uri).text() };
 }
 

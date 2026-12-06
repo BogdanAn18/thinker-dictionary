@@ -171,7 +171,7 @@ export function decodeJsonBackup(contents: string): AppData {
 
   if (isObject(payload) && 'format' in payload) {
     if (payload.format !== BACKUP_FORMAT) throw new Error('Этот JSON создан для другого приложения.');
-    if (payload.version !== BACKUP_VERSION) throw new Error('Для этой копии нужна другая версия Словника.');
+    if (payload.version !== BACKUP_VERSION) throw new Error('Для этой копии нужна другая версия «Лексикона».');
     payload = payload.data;
   }
   if (!isObject(payload)) throw new Error('Ожидается резервная копия словаря в JSON.');

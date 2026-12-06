@@ -10,8 +10,9 @@ import {
   Modal, Platform, Pressable, StyleSheet, View, useColorScheme,
 } from 'react-native';
 import { SafeAreaProvider, SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
-import { exportBackup, mergeCsvBackup, readBackup, type BackupFormat } from './src/data/backup';
+import { exportBackup, mergeCsvBackup, readBackup, readTextFile, type BackupFormat } from './src/data/backup';
 import { loadData, saveData } from './src/data/repository';
+import { decodeTextImport } from './src/data/text-import';
 import { applyReview } from './src/learning';
 import {
   createWord, emptyData, makeId, normalizeTerm,
@@ -86,7 +87,7 @@ function Slovnik() {
   useEffect(() => {
     if (Platform.OS === 'web') {
       document.documentElement.lang = 'ru';
-      document.title = 'Словник';
+      document.title = 'Лексикон';
     }
   }, []);
 
@@ -301,6 +302,28 @@ function Slovnik() {
     });
   }
 
+  function importText(contents: string, directionId: string) {
+    const incoming = decodeTextImport(contents, directionId);
+    const preview = incoming.data.words.slice(0, 3).map(word => `«${word.term.slice(0, 40)}${word.term.length > 40 ? '…' : ''}»`);
+    const details = [
+      `Карточек в тексте — ${incoming.data.words.length}. ${preview.join(', ')}.`,
+      ...(incoming.skippedLines > 0 ? [`Пропущено строк — ${incoming.skippedLines}.`] : []),
+      'Если слово в этом направлении уже есть, его карточка будет дополнена. История повторений сохранится.',
+    ];
+    setConfirmation({
+      title: 'Добавить карточки из текста?',
+      details: details.join('\n\n'),
+      label: 'Добавить',
+      execute: () => {
+        const current = dataRef.current;
+        if (!current) return;
+        const merged = mergeCsvBackup(current, incoming.data);
+        commit(() => merged);
+        showError(`Текст импортирован. Новых карточек — ${merged.words.length - current.words.length}.`);
+      },
+    });
+  }
+
   async function exportData(format: BackupFormat) {
     if (dataRef.current) await exportBackup(dataRef.current, format);
   }
@@ -326,7 +349,7 @@ function Slovnik() {
   if (data && ready) {
     if (overlay?.kind === 'settings') {
       screen = <SettingsScreen settings={data.settings} onChange={updateSettings} onClose={closeOverlay}
-        onExport={exportData} onImport={importData} />;
+        onExport={exportData} onImport={importData} onReadText={readTextFile} onImportText={importText} />;
     } else if (overlay?.kind === 'new' || activeWord) {
       const word = overlay?.kind === 'new' ? overlay.word : activeWord!;
       screen = <WordScreen key={word.id} data={data} word={word} isNew={overlay?.kind === 'new'}
@@ -399,7 +422,7 @@ function Header({ onSettings }: { onSettings: () => void }) {
       <View style={[styles.mark, { backgroundColor: theme.accent }]}>
         <Icon name="book-outline" size={21} color={theme.accentText} />
       </View>
-      <Txt variant="heading" style={styles.brandName}>Словник</Txt>
+      <Txt variant="heading" style={styles.brandName}>Лексикон</Txt>
     </View>
     <IconButton name="settings-outline" label="Настройки" onPress={onSettings} />
   </View>;

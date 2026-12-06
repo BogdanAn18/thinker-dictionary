@@ -9,7 +9,14 @@ export async function exportBackup(data: AppData, format: BackupFormat): Promise
   const contents = format === 'json' ? encodeJsonBackup(data) : encodeCsvBackup(data);
   const mimeType = format === 'json' ? 'application/json' : 'text/csv';
   const date = new Date().toISOString().replaceAll(':', '-');
-  await saveBackupFile(`slovnik-${date}.${format}`, contents, mimeType);
+  await saveBackupFile(`lexicon-${date}.${format}`, contents, mimeType);
+}
+
+export async function readTextFile(): Promise<string | null> {
+  const file = await pickBackupFile('text');
+  if (!file) return null;
+  if (!/\.txt$/i.test(file.name)) throw new Error('Выберите текстовый файл с расширением .txt.');
+  return file.contents;
 }
 
 export async function readBackup(): Promise<{ data: AppData; format: BackupFormat } | null> {

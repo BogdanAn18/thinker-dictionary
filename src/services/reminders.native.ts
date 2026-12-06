@@ -67,7 +67,7 @@ async function applyReminder(reminder: Settings['reminder'], askPermission: bool
     identifier: REMINDER_ID,
     content: {
       title: 'Пора повторить слова',
-      body: 'Откройте Словник и проверьте, что осталось в памяти.',
+      body: 'Откройте «Лексикон» и проверьте, что осталось в памяти.',
       data: { screen: 'review', time },
     },
     trigger: {

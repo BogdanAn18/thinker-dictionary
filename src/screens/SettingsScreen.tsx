@@ -1,6 +1,9 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { Linking, Platform, Pressable, StyleSheet, Switch, TextInput, View } from 'react-native';
-import { DEFAULT_WEIGHTS, makeId, type CustomSource, type PriorityWeights, type Settings } from '../model';
+import { Keyboard, Linking, Platform, Pressable, StyleSheet, Switch, TextInput, View } from 'react-native';
+import {
+  DEFAULT_DIRECTION, DEFAULT_WEIGHTS, DIRECTIONS, makeId,
+  type CustomSource, type PriorityWeights, type Settings,
+} from '../model';
 import { BUILTIN_SOURCES, validateSourceTemplate } from '../services/search';
 import { remindersAvailable, syncReminder } from '../services/reminders';
 import { Button, Chip, Icon, IconButton, Input, Page, Panel, Txt, useTheme } from '../ui';
@@ -11,6 +14,8 @@ type Props = {
   onClose: () => void;
   onExport: (format: 'json' | 'csv') => Promise<void>;
   onImport: () => Promise<void>;
+  onReadText: () => Promise<string | null>;
+  onImportText: (text: string, directionId: string) => void;
 };
 
 const WEIGHTS: { key: keyof PriorityWeights; label: string; description: string }[] = [
@@ -79,7 +84,7 @@ function WeightRow({ label, description, value, onSave }: {
   );
 }
 
-export function SettingsScreen({ settings, onChange, onClose, onExport, onImport }: Props) {
+export function SettingsScreen({ settings, onChange, onClose, onExport, onImport, onReadText, onImportText }: Props) {
   const theme = useTheme();
   const currentSettings = useRef(settings);
   currentSettings.current = settings;
@@ -92,6 +97,10 @@ export function SettingsScreen({ settings, onChange, onClose, onExport, onImport
   const [reminderBusy, setReminderBusy] = useState(false);
   const [fileBusy, setFileBusy] = useState(false);
   const [fileError, setFileError] = useState('');
+  const [textImportOpen, setTextImportOpen] = useState(false);
+  const [textDraft, setTextDraft] = useState('');
+  const [textDirection, setTextDirection] = useState(DEFAULT_DIRECTION);
+  const [textError, setTextError] = useState('');
   const savedTime = formatReminder(settings.reminder);
 
   useEffect(() => setTimeDraft(savedTime), [savedTime]);
@@ -174,6 +183,30 @@ export function SettingsScreen({ settings, onChange, onClose, onExport, onImport
     try { await action(); }
     catch (error) { setFileError(error instanceof Error ? error.message : 'Не удалось обработать файл.'); }
     finally { setFileBusy(false); }
+  }
+
+  async function loadText() {
+    setTextError('');
+    await runFileAction(async () => {
+      try {
+        const text = await onReadText();
+        if (text === null) return;
+        if (!text.trim()) { setTextError('В файле нет текста.'); return; }
+        setTextDraft(text);
+      } catch (error) {
+        setTextError(error instanceof Error ? error.message : 'Не удалось прочитать текстовый файл.');
+      }
+    });
+  }
+
+  function submitText() {
+    setTextError('');
+    try {
+      onImportText(textDraft, textDirection);
+      Keyboard.dismiss();
+    } catch (error) {
+      setTextError(error instanceof Error ? error.message : 'Не удалось распознать карточки.');
+    }
   }
 
   return (
@@ -313,6 +346,34 @@ export function SettingsScreen({ settings, onChange, onClose, onExport, onImport
         <Button label="Импорт из файла" kind="primary" icon="download-outline" disabled={fileBusy}
           onPress={() => { void runFileAction(onImport); }} />
         {fileError ? <Txt variant="small" color={theme.danger} accessibilityLiveRegion="polite">{fileError}</Txt> : null}
+        <View style={[styles.rule, { borderColor: theme.border }]} />
+        <Button label={textImportOpen ? 'Свернуть импорт текста' : 'Импорт текста'} kind="secondary"
+          icon={textImportOpen ? 'chevron-up' : 'document-text-outline'} disabled={fileBusy}
+          onPress={() => setTextImportOpen(open => !open)} />
+        {textImportOpen ? (
+          <View style={styles.group}>
+            <Txt variant="small" color={theme.muted}>
+              Начинайте каждую карточку с новой строки в формате «слово — определение». Перевод и пример можно добавить на отдельных строках с пометками «Перевод:» и «Пример:».
+            </Txt>
+            <Input label="Текст для импорта" multiline autoCorrect={false} autoCapitalize="none"
+              placeholder="апперцепция — восприятие с опорой на прошлый опыт"
+              value={textDraft} editable={!fileBusy} onChangeText={value => {
+                setTextDraft(value);
+                setTextError('');
+              }} style={styles.textImportInput} />
+            <Button label="Загрузить .txt" kind="secondary" icon="folder-open-outline" disabled={fileBusy}
+              onPress={() => { void loadText(); }} />
+            <Txt variant="label" color={theme.muted}>Направление для карточек</Txt>
+            <View style={styles.chips}>
+              {DIRECTIONS.map(direction => (
+                <Chip key={direction.id} label={direction.label} selected={textDirection === direction.id}
+                  onPress={() => { setTextDirection(direction.id); setTextError(''); }} />
+              ))}
+            </View>
+            {textError ? <Txt variant="small" color={theme.danger} accessibilityLiveRegion="polite">{textError}</Txt> : null}
+            <Button label="Предпросмотр импорта" icon="list-outline" disabled={fileBusy || !textDraft.trim()} onPress={submitText} />
+          </View>
+        ) : null}
       </SettingsSection>
     </Page>
   );
@@ -335,4 +396,5 @@ const styles = StyleSheet.create({
   weightDivider: { borderBottomWidth: StyleSheet.hairlineWidth, paddingBottom: 10 },
   weightInput: { width: 54, height: 44, borderRadius: 12, borderWidth: 1, textAlign: 'center', fontSize: 16, paddingHorizontal: 4 },
   timeInput: { width: 98 },
+  textImportInput: { height: 132 },
 });
