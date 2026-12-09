@@ -142,6 +142,35 @@ test('choice uses real distinct definitions and excludes alternate correct respo
   assert.deepEqual(new Set(question.options), new Set([original.definitions[0], related.definitions[0], actual.definitions[0]]));
 });
 
+test('choice keeps monolingual English options in English when bilingual cards are present', () => {
+  const word = saved('trade-off', {
+    directionId: 'en-en', language: 'en', definitions: ['A compromise between competing goals'],
+  });
+  const english = [
+    saved('deadline', { directionId: 'en-en', language: 'en', definitions: ['The latest time for finishing a task'] }),
+    saved('feedback', { directionId: 'en-en', language: 'en', definitions: ['Information about how well a task went'] }),
+  ];
+  const russian = saved('benchmark', {
+    directionId: 'en-ru', language: 'en', definitions: ['Показатель для сравнения результатов'],
+  });
+  const [unavailable] = questions(withWords(word, english[0], russian), 'choice');
+  assert.equal(unavailable, undefined);
+  const question = questions(withWords(word, ...english, russian), 'choice').find(item => item.wordId === word.id);
+  assert.ok(question);
+  assert.deepEqual(new Set(question.options), new Set([word, ...english].map(item => item.definitions[0])));
+});
+
+test('choice can still use Russian definitions across the Russian source directions', () => {
+  const card = saved('привычка', { directionId: 'ru-en', definitions: ['Действие, которое часто повторяется'] });
+  const neighbors = [
+    saved('навык', { definitions: ['Способность выполнять задачу после практики'] }),
+    saved('ритуал', { definitions: ['Установленный порядок действий'] }),
+  ];
+  const question = questions(withWords(card, ...neighbors), 'choice').find(item => item.wordId === card.id);
+  assert.ok(question);
+  assert.deepEqual(new Set(question.options), new Set([card, ...neighbors].map(item => item.definitions[0])));
+});
+
 test('mixed due mode leaves proficient recall cards out while explicit choice can introduce them', () => {
   const words = [
     saved('термин', { definitions: ['Слово со специальным значением'] }),

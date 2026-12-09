@@ -1,5 +1,6 @@
 import { openDatabaseAsync, type SQLiteDatabase } from 'expo-sqlite';
-import type { AppData } from '../model';
+import type { AppData, Collection } from '../model';
+import { normalizeSettings } from './backup-codec';
 
 const DATABASE_NAME = 'slovnik.db';
 const SCHEMA_VERSION = 1;
@@ -83,12 +84,13 @@ export function loadData(): Promise<AppData | null> {
     persistedSettings = settings;
     if (settings === null) return null;
     const parseRows = <T>(entries: Row[]): T[] => entries.map(({ payload }) => JSON.parse(payload));
+    const collections = parseRows<Collection>(rows.collections);
     return {
       words: parseRows(rows.words),
-      collections: parseRows(rows.collections),
+      collections,
       lookups: parseRows(rows.lookups),
       reviews: parseRows(rows.reviews),
-      settings: JSON.parse(settings),
+      settings: normalizeSettings(JSON.parse(settings), collections),
     };
   });
 }
@@ -104,7 +106,7 @@ export function saveData(data: AppData): Promise<void> {
       lookups: asRows(data.lookups),
       reviews: asRows(data.reviews),
     };
-    const nextSettings = JSON.stringify(data.settings);
+    const nextSettings = JSON.stringify(normalizeSettings(data.settings, data.collections));
     await db.withExclusiveTransactionAsync(async (transaction) => {
       for (const table of TABLES) {
         const previousById = new Map(previous[table].map((row) => [row.id, row]));

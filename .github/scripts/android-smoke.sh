@@ -15,7 +15,9 @@ check_home() {
     if adb shell uiautomator dump --compressed /sdcard/lexicon-smoke.xml >/dev/null 2>&1 &&
        adb exec-out cat /sdcard/lexicon-smoke.xml > "$scratch/window.xml" &&
        grep -Fq 'Лексикон' "$scratch/window.xml" &&
-       grep -Fq 'Найти слово' "$scratch/window.xml"; then
+       grep -Fq 'Найти слово' "$scratch/window.xml" &&
+       grep -Fq 'Анг → Анг' "$scratch/window.xml" &&
+       grep -Fq 'Наборы карточек' "$scratch/window.xml"; then
       return
     fi
     sleep 2
@@ -28,11 +30,11 @@ adb install --no-streaming "$apk"
 check_home
 adb uninstall "$package"
 
-baseline="$scratch/v1.0.1.apk"
+baseline="$scratch/v1.1.0.apk"
 curl --fail --silent --show-error --location --retry 3 \
-  https://github.com/BogdanAn18/thinker-dictionary/releases/download/v1.0.1/slovnik-android.apk \
+  https://github.com/BogdanAn18/thinker-dictionary/releases/download/v1.1.0/lexicon-android.apk \
   --output "$baseline"
-echo "764a6a3e353466a51f28f56796272b5561e4e5acf6e8c3b8caa0da0d26e16339  $baseline" | sha256sum -c
+echo "4f93fe2ecdf34dc806cdc1a80fa355ea18866a5e6ff454d00d3678084217b831  $baseline" | sha256sum -c
 if adb install --no-streaming "$baseline"; then
   adb install --no-streaming -r "$apk"
   check_home

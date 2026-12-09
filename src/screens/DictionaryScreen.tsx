@@ -2,9 +2,9 @@ import { useMemo, useState } from 'react';
 import { KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { getDueDates, getMastery, getPriorityScores } from '../learning';
-import { languageName, makeId, normalizeTerm, pluralWords } from '../model';
+import { languageName, makeId, normalizeTerm, pluralWords, sortDecks } from '../model';
 import type { AppData, Collection, Word } from '../model';
-import { Button, Chip, Icon, Input, Page, Panel, Txt, useTheme } from '../ui';
+import { Button, Chip, Icon, IconButton, Input, Page, Panel, Txt, useTheme } from '../ui';
 import { countLookups, offsetDays, startOfDay } from './libraryMetrics';
 
 type Props = {
@@ -13,6 +13,8 @@ type Props = {
   onAddWord: () => void;
   onSaveCollection: (collection: Collection) => void;
   onDeleteCollection: (id: string) => void;
+  onSelectDeck?: (id: string | null) => void;
+  onOpenDecks?: () => void;
 };
 
 const sortedBy = [
@@ -46,11 +48,11 @@ function searchable(word: Word, collectionNames: string[]) {
   ].join(' '));
 }
 
-export function DictionaryScreen({ data, onOpenWord, onAddWord, onSaveCollection, onDeleteCollection }: Props) {
+export function DictionaryScreen({ data, onOpenWord, onAddWord, onSaveCollection, onDeleteCollection, onSelectDeck, onOpenDecks }: Props) {
   const theme = useTheme();
   const { bottom } = useSafeAreaInsets();
   const [query, setQuery] = useState('');
-  const [collectionId, setCollectionId] = useState('');
+  const [localDeckId, setLocalDeckId] = useState<string | null | undefined>();
   const [filters, setFilters] = useState<Filters>(defaultFilters);
   const [sortKey, setSortKey] = useState<SortKey>('alpha');
   const [descending, setDescending] = useState(false);
@@ -62,6 +64,13 @@ export function DictionaryScreen({ data, onOpenWord, onAddWord, onSaveCollection
   const languages = useMemo(() => [...new Set(data.words.map(word => word.language))]
     .sort((a, b) => collator.compare(languageName(a), languageName(b))), [data.words]);
   const collectionNames = useMemo(() => new Map(data.collections.map(item => [item.id, item.name])), [data.collections]);
+  const decks = useMemo(() => sortDecks(data), [data]);
+  const hasLocalDeckSelection = !onSelectDeck && localDeckId !== undefined;
+  const selectedDeckId = hasLocalDeckSelection ? localDeckId : data.settings.activeDeckId;
+  const activeDeck = decks.find(deck => deck.id === selectedDeckId);
+  const scopedWords = useMemo(() => activeDeck
+    ? data.words.filter(word => word.collectionIds.includes(activeDeck.id))
+    : data.words, [activeDeck, data.words]);
   const activeFilters = Object.values(filters).filter(Boolean).length;
   const now = Date.now();
   const today = startOfDay(now);
@@ -71,7 +80,7 @@ export function DictionaryScreen({ data, onOpenWord, onAddWord, onSaveCollection
     const priorities = filters.priority || sortKey === 'priority' ? getPriorityScores(data) : new Map<string, number>();
     const dueDates = getDueDates(data);
     const tokens = normalizeTerm(query).split(' ').filter(Boolean);
-    const candidates = data.words.map(word => {
+    const candidates = scopedWords.map(word => {
       const categories = word.collectionIds
         .map(id => collectionNames.get(id))
         .filter((name): name is string => !!name)
@@ -83,7 +92,6 @@ export function DictionaryScreen({ data, onOpenWord, onAddWord, onSaveCollection
     }).filter(row => {
       const { word, categories, frequency, mastery, due, priority } = row;
       if (filters.language && word.language !== filters.language) return false;
-      if (collectionId && !word.collectionIds.includes(collectionId)) return false;
       if (filters.added && word.addedAt < offsetDays(today, 1 - Number(filters.added))) return false;
       if (filters.frequency === 'zero' && frequency !== 0) return false;
       if (filters.frequency === 'one' && frequency !== 1) return false;
@@ -123,7 +131,13 @@ export function DictionaryScreen({ data, onOpenWord, onAddWord, onSaveCollection
       }
       return (descending ? -result : result) || collator.compare(a.word.term, b.word.term);
     });
-  }, [collectionId, collectionNames, data, descending, filters, lookupCounts, query, sortKey, today, tomorrow]);
+  }, [collectionNames, data, descending, filters, lookupCounts, query, scopedWords, sortKey, today, tomorrow]);
+
+  function selectDeck(id: string | null) {
+    if (onSelectDeck) onSelectDeck(id);
+    else setLocalDeckId(id);
+    setLimit(50);
+  }
 
   function selectSort(value: SortKey) {
     setSortKey(value);
@@ -138,7 +152,6 @@ export function DictionaryScreen({ data, onOpenWord, onAddWord, onSaveCollection
 
   function reset() {
     setFilters(defaultFilters);
-    setCollectionId('');
     setQuery('');
     setLimit(50);
   }
@@ -172,7 +185,7 @@ export function DictionaryScreen({ data, onOpenWord, onAddWord, onSaveCollection
   function deleteCollection() {
     if (!draft) return;
     onDeleteCollection(draft.id);
-    if (collectionId === draft.id) setCollectionId('');
+    if (!onSelectDeck && activeDeck?.id === draft.id) selectDeck(null);
     showCollections();
   }
 
@@ -192,9 +205,11 @@ export function DictionaryScreen({ data, onOpenWord, onAddWord, onSaveCollection
       <View style={styles.header}>
         <View style={styles.flex}>
           <Txt variant="title">Словарь</Txt>
-          <Txt variant="body" color={theme.muted}>{data.words.length} {pluralWords(data.words.length)} в словаре</Txt>
+          <Txt variant="body" color={theme.muted} numberOfLines={2}>
+            {scopedWords.length} {pluralWords(scopedWords.length)}{activeDeck ? ` в наборе «${activeDeck.name}»` : ' в словаре'}
+          </Txt>
         </View>
-        {data.words.length > 0 && <Pressable
+        {scopedWords.length > 0 && <Pressable
           accessibilityRole="button"
           accessibilityLabel="Добавить слово"
           onPress={onAddWord}
@@ -222,28 +237,31 @@ export function DictionaryScreen({ data, onOpenWord, onAddWord, onSaveCollection
           selected={activeFilters > 0}
           onPress={() => setSheet('options')}
         />
-        <Chip icon="folder-open-outline" label="Подборки" onPress={showCollections} />
+        {onOpenDecks ? <>
+          <Chip icon="albums-outline" label="Наборы карточек" onPress={onOpenDecks} />
+          <IconButton name="create-outline" label="Управление подборками" onPress={showCollections} style={styles.manage} />
+        </> : <Chip icon="folder-open-outline" label="Подборки" onPress={showCollections} />}
       </View>
 
-      {data.collections.length > 0 && <ScrollView
+      {decks.length > 0 && <ScrollView
         horizontal
         showsHorizontalScrollIndicator={false}
         keyboardShouldPersistTaps="handled"
         contentContainerStyle={styles.categoryScroller}
-        accessibilityLabel="Фильтр по подборкам"
+        accessibilityLabel="Активный набор"
       >
-        <Chip label="Все слова" selected={!collectionId} onPress={() => { setCollectionId(''); setLimit(50); }} />
-        {data.collections.map(collection => <Chip
+        <Chip label="Все слова" selected={!activeDeck} onPress={() => selectDeck(null)} />
+        {decks.map(collection => <Chip
           key={collection.id}
           label={collection.name}
-          selected={collectionId === collection.id}
-          onPress={() => { setCollectionId(collection.id); setLimit(50); }}
+          selected={activeDeck?.id === collection.id}
+          onPress={() => selectDeck(collection.id)}
         />)}
       </ScrollView>}
 
       {words.length > 0
         ? <View style={styles.wordList}>
-          {words.length !== data.words.length && <Txt variant="small" color={theme.muted}>Найдено: {words.length}</Txt>}
+          {words.length !== scopedWords.length && <Txt variant="small" color={theme.muted}>Найдено: {words.length}</Txt>}
           {words.slice(0, limit).map(({ word, categories, due, frequency }) => {
             const description = word.translation || word.definitions[0] || word.personalNote;
             const overdue = due !== null && due <= now;
@@ -276,16 +294,18 @@ export function DictionaryScreen({ data, onOpenWord, onAddWord, onSaveCollection
         </View>
         : <Panel style={styles.empty}>
           <View style={[styles.emptyIcon, { backgroundColor: theme.softLavender }]}>
-            <Icon name={data.words.length ? 'search-outline' : 'library-outline'} size={26} color={theme.text} />
+            <Icon name={scopedWords.length ? 'search-outline' : 'library-outline'} size={26} color={theme.text} />
           </View>
-          <Txt variant="heading">{data.words.length ? 'Карточки не найдены' : 'Словарь пока пуст'}</Txt>
+          <Txt variant="heading">
+            {scopedWords.length ? 'Карточки не найдены' : activeDeck ? 'Набор пока пуст' : 'Словарь пока пуст'}
+          </Txt>
           <Txt variant="body" color={theme.muted} style={styles.center}>
-            {data.words.length ? 'Измените запрос или сбросьте фильтры.' : 'Сохраните слово или выражение, чтобы вернуться к нему позже.'}
+            {scopedWords.length ? 'Измените запрос или сбросьте фильтры.' : 'Сохраните слово или выражение, чтобы вернуться к нему позже.'}
           </Txt>
           <Button
-            label={data.words.length ? 'Сбросить фильтры' : 'Добавить слово'}
-            kind={data.words.length ? 'secondary' : 'primary'}
-            onPress={data.words.length ? reset : onAddWord}
+            label={scopedWords.length ? 'Сбросить фильтры' : 'Добавить слово'}
+            kind={scopedWords.length ? 'secondary' : 'primary'}
+            onPress={scopedWords.length ? reset : onAddWord}
           />
         </Panel>}
     </Page>
@@ -333,7 +353,7 @@ export function DictionaryScreen({ data, onOpenWord, onAddWord, onSaveCollection
             {sheet === 'collections' && <>
               {data.collections.length === 0
                 ? <Txt variant="body" color={theme.muted}>Объединяйте карточки по теме. Одно слово может входить в несколько подборок.</Txt>
-                : data.collections.map(collection => <Pressable
+                : decks.map(collection => <Pressable
                   key={collection.id}
                   accessibilityRole="button"
                   accessibilityLabel={`Редактировать подборку: ${collection.name}`}
@@ -380,7 +400,8 @@ const styles = StyleSheet.create({
   flex: { flex: 1, minWidth: 0 },
   add: { width: 52, height: 52, borderRadius: 18, alignItems: 'center', justifyContent: 'center' },
   search: { marginTop: 22 },
-  controls: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 12 },
+  controls: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 8, marginTop: 12 },
+  manage: { width: 44, height: 44, borderRadius: 10 },
   categoryScroller: { paddingTop: 12, paddingBottom: 2, gap: 8 },
   wordList: { gap: 8, marginTop: 18 },
   word: { minHeight: 76, flexDirection: 'row', alignItems: 'center', gap: 12, borderWidth: 1, borderRadius: 18, padding: 11 },

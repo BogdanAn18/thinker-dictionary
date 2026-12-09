@@ -1,13 +1,15 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { createWord, emptyData, type AppData, type Schedule } from '../src/model';
+import { createWord, defaultSettings, emptyData, type AppData, type PracticePreset, type Schedule, type Settings } from '../src/model';
 import {
   decodeCsvBackup,
   decodeJsonBackup,
   encodeCsvBackup,
   encodeJsonBackup,
   mergeCsvBackup,
+  normalizeSettings,
 } from '../src/data/backup-codec';
+import { loadData as loadBrowserData, saveData as saveBrowserData } from '../src/data/repository.web';
 
 const now = Date.UTC(2026, 11, 6);
 const schedule: Schedule = {
@@ -46,6 +48,97 @@ test('JSON restores the dictionary, preferences, visits and review history', () 
   assert.deepEqual(decodeJsonBackup(encodeJsonBackup(data)), data);
 });
 
+test('JSON migrates older preferences without losing dictionary contents or history', () => {
+  const data = dictionary();
+  const oldSettings = {
+    theme: 'dark', browser: 'external', directionId: 'ru-en',
+    customSources: data.settings.customSources,
+    priorityWeights: data.settings.priorityWeights,
+    reminder: { enabled: true, hour: 21, minute: 5 },
+  };
+  const contents = JSON.stringify({ format: 'slovnik-backup', version: 1, data: { ...data, settings: oldSettings } });
+  assert.deepEqual(decodeJsonBackup(contents), {
+    ...data,
+    settings: { ...defaultSettings(), ...oldSettings },
+  });
+});
+
+test('JSON preserves deck preferences and review presets without including purchase metadata', () => {
+  const data = dictionary();
+  const preset: PracticePreset = {
+    id: 'one', name: 'Активное воспроизведение', dueOnly: true, collectionIds: ['humanities'],
+    languages: ['ru'], types: ['reverse', 'explain'], count: 15, checkMode: 'deferred',
+  };
+  const settings: Settings = {
+    ...data.settings,
+    directionId: 'en-en', enabledDirections: ['en-ru', 'en-en'], activeDeckId: 'humanities',
+    deckDisplay: 'always', deckSort: 'recent', installedDecks: ['starter-vocabulary'], reviewPresets: [preset],
+  };
+  const external = { ...data, settings: { ...settings, purchaseRights: ['example'] }, purchaseToken: 'example' };
+  const contents = encodeJsonBackup(external);
+  assert.doesNotMatch(contents, /purchaseRights|purchaseToken/);
+  assert.deepEqual(decodeJsonBackup(contents), { ...data, settings });
+  assert.deepEqual(decodeJsonBackup(JSON.stringify(external)), { ...data, settings });
+});
+
+test('preference migration resolves stale choices and filters malformed preset entries', () => {
+  const defaults = defaultSettings();
+  const valid = {
+    id: 'one', name: ' Смешанный тест ', dueOnly: false, collectionIds: ['past', 'past'],
+    languages: ['en', 'en'], types: [], count: 7, checkMode: 'immediate',
+  };
+  const migrated = normalizeSettings({
+    ...defaults, directionId: 'ru-ru', enabledDirections: ['unknown', 'en-en', 'en-en'],
+    deckDisplay: 'wrong', deckSort: false, installedDecks: ['starter', '', 'starter', 3],
+    activeDeckId: 'removed', reviewPresets: [
+      valid, { ...valid, id: 'bad-type', types: ['unknown'] }, { ...valid, id: 'bad-count', count: 0 },
+      { ...valid, id: 'bad-mode', checkMode: '' }, { ...valid, id: 'two', types: ['choice', 'wrong', 'choice'] },
+    ],
+  }, []);
+  assert.deepEqual(migrated.enabledDirections, ['en-en']);
+  assert.equal(migrated.directionId, 'en-en');
+  assert.equal(migrated.activeDeckId, null);
+  assert.equal(migrated.deckDisplay, defaults.deckDisplay);
+  assert.equal(migrated.deckSort, defaults.deckSort);
+  assert.deepEqual(migrated.installedDecks, ['starter']);
+  assert.deepEqual(migrated.reviewPresets, [
+    { ...valid, name: 'Смешанный тест', collectionIds: ['past'], languages: ['en'] },
+    { ...valid, id: 'two', name: 'Смешанный тест', collectionIds: ['past'], languages: ['en'], types: ['choice'] },
+  ]);
+  assert.deepEqual(normalizeSettings({ ...defaults, enabledDirections: [] }).enabledDirections, defaults.enabledDirections);
+});
+
+test('legacy browser storage loads and writes using the current preference schema', async (t) => {
+  const data = dictionary();
+  const initial = {
+    ...data,
+    settings: {
+      theme: 'dark', browser: 'external', directionId: 'ru-ru',
+      customSources: data.settings.customSources, priorityWeights: data.settings.priorityWeights,
+      reminder: data.settings.reminder,
+    },
+    purchaseToken: 'example',
+  };
+  let contents = JSON.stringify(initial);
+  const descriptor = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+  Object.defineProperty(globalThis, 'localStorage', {
+    configurable: true,
+    value: { getItem: () => contents, setItem: (_key: string, value: string) => { contents = value; } },
+  });
+  t.after(() => {
+    if (descriptor) Object.defineProperty(globalThis, 'localStorage', descriptor);
+    else Reflect.deleteProperty(globalThis, 'localStorage');
+  });
+
+  const restored = await loadBrowserData();
+  assert.deepEqual(restored, { ...data, settings: { ...defaultSettings(), ...initial.settings } });
+  assert.ok(restored);
+  restored.settings.activeDeckId = 'psychology';
+  await saveBrowserData(restored);
+  assert.equal(JSON.parse(contents).settings.activeDeckId, 'psychology');
+  assert.doesNotMatch(contents, /purchaseToken/);
+});
+
 test('CSV preserves card fields and multiple collection memberships', () => {
   const original = dictionary();
   const imported = decodeCsvBackup(encodeCsvBackup(original));
@@ -55,6 +148,13 @@ test('CSV preserves card fields and multiple collection memberships', () => {
     { ...imported.words[0], collectionIds: original.words[0].collectionIds },
     original.words[0],
   );
+});
+
+test('CSV supports the English → English direction', () => {
+  const data = decodeCsvBackup('Word,Direction,Definition\nserendipity,Анг → Анг,A fortunate discovery', now);
+  assert.equal(data.words[0].directionId, 'en-en');
+  assert.equal(data.words[0].language, 'en');
+  assert.deepEqual(decodeCsvBackup(encodeCsvBackup(data)).words, data.words);
 });
 
 test('CSV merges new details while preserving the original card and its schedule', () => {

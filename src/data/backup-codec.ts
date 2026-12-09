@@ -1,12 +1,16 @@
 import {
   createWord,
+  defaultSettings,
   DIRECTIONS,
   emptyData,
   makeId,
   normalizeTerm,
   type AppData,
   type Collection,
+  type CustomSource,
   type Lookup,
+  type PracticePreset,
+  type QuestionType,
   type Review,
   type Schedule,
   type Settings,
@@ -17,7 +21,7 @@ import { parseCsv, stringifyCsv } from './csv';
 
 const BACKUP_FORMAT = 'slovnik-backup';
 const BACKUP_VERSION = 1;
-const QUESTION_TYPES: readonly unknown[] = ['flashcard', 'choice', 'reverse', 'translation', 'cloze', 'explain'];
+const QUESTION_TYPES: ReadonlySet<unknown> = new Set<QuestionType>(['flashcard', 'choice', 'reverse', 'translation', 'cloze', 'explain']);
 const WEIGHT_FIELDS = ['frequency', 'recency', 'forgetting', 'performance', 'importance'] as const;
 const OPTIONAL_TEXT_FIELDS = ['translation', 'transcription', 'example', 'context', 'personalNote'] as const;
 const TEXT_LIST_FIELDS = ['definitions', 'synonyms', 'antonyms', 'related', 'tags'] as const;
@@ -118,22 +122,27 @@ function isLookup(value: unknown): value is Lookup {
   return isObject(value) && hasText(value.id) && hasText(value.wordId) && isTimestamp(value.at);
 }
 
+function isQuestionType(value: unknown): value is QuestionType {
+  return QUESTION_TYPES.has(value);
+}
+
 function isReview(value: unknown): value is Review {
-  return isObject(value) && QUESTION_TYPES.includes(value.type)
+  return isObject(value) && isQuestionType(value.type)
     && (value.skill === 'recall' || value.skill === 'recognition')
     && isRangeInteger(value.rating, 1, 4) && isText(value.answer) && isLookup(value);
 }
 
-function isCustomSource(value: unknown): boolean {
+function isCustomSource(value: unknown): value is CustomSource {
   return isObject(value) && hasText(value.id) && hasText(value.title) && isText(value.template)
     && /^https:\/\/[^/\s?#{}]+(?=[/?#]|$)/i.test(value.template)
     && value.template.includes('{query}')
     && isUrl(value.template.replaceAll('{query}', 'sample').replaceAll('{from}', 'ru').replaceAll('{to}', 'en'));
 }
 
-function isSettings(value: unknown): value is Settings {
-  if (!isObject(value)) return false;
-  const { theme, browser, customSources, priorityWeights, reminder, directionId } = value;
+type LegacySettings = Pick<Settings, 'theme' | 'browser' | 'customSources' | 'priorityWeights' | 'reminder'>;
+
+function isLegacySettings(value: Record<string, unknown>): value is Record<string, unknown> & LegacySettings {
+  const { theme, browser, customSources, priorityWeights, reminder } = value;
   return (theme === 'system' || theme === 'light' || theme === 'dark')
     && (browser === 'in-app' || browser === 'external')
     && Array.isArray(customSources) && customSources.every(isCustomSource)
@@ -141,8 +150,65 @@ function isSettings(value: unknown): value is Settings {
     && WEIGHT_FIELDS.every((field) => isNumber(priorityWeights[field]) && priorityWeights[field] >= 0)
     && Number.isFinite(WEIGHT_FIELDS.reduce((sum, field) => sum + Number(priorityWeights[field]), 0))
     && isObject(reminder) && typeof reminder.enabled === 'boolean'
-    && isRangeInteger(reminder.hour, 0, 23) && isRangeInteger(reminder.minute, 0, 59)
-    && hasText(directionId);
+    && isRangeInteger(reminder.hour, 0, 23) && isRangeInteger(reminder.minute, 0, 59);
+}
+
+function uniqueStrings(value: unknown): string[] {
+  return Array.isArray(value) ? [...new Set(value.filter(hasText))] : [];
+}
+
+function normalizePresets(value: unknown): PracticePreset[] {
+  if (!Array.isArray(value)) return [];
+  const presets = new Map<string, PracticePreset>();
+  for (const item of value) {
+    if (!isObject(item) || !hasText(item.id) || !hasText(item.name) || presets.has(item.id)
+      || typeof item.dueOnly !== 'boolean' || !isRangeInteger(item.count, 1, 100)
+      || (item.checkMode !== 'immediate' && item.checkMode !== 'deferred')
+      || !Array.isArray(item.types) || !isTextList(item.collectionIds) || !isTextList(item.languages)) continue;
+    const types = [...new Set(item.types.filter(isQuestionType))];
+    if (item.types.length && !types.length) continue;
+    presets.set(item.id, {
+      id: item.id,
+      name: item.name.trim().slice(0, 60),
+      dueOnly: item.dueOnly,
+      collectionIds: uniqueStrings(item.collectionIds),
+      languages: uniqueStrings(item.languages),
+      types,
+      count: item.count,
+      checkMode: item.checkMode,
+    });
+  }
+  return [...presets.values()];
+}
+
+export function normalizeSettings(value: unknown, collections?: readonly Collection[]): Settings {
+  if (!isObject(value) || !isLegacySettings(value)) throw new Error('В данных повреждён раздел «Настройки».');
+  const defaults = defaultSettings();
+  const storedDirections = new Set(uniqueStrings(value.enabledDirections));
+  const enabled = DIRECTIONS.map(({ id }) => id).filter(id => storedDirections.has(id));
+  const enabledDirections = enabled.length ? enabled : defaults.enabledDirections;
+  const preferredDirection = hasText(value.directionId) ? value.directionId : defaults.directionId;
+  const directionId = enabledDirections.includes(preferredDirection) ? preferredDirection : enabledDirections[0];
+  const { theme, browser, customSources, priorityWeights, reminder, deckDisplay, deckSort, activeDeckId } = value;
+  const { frequency, recency, forgetting, performance, importance } = priorityWeights;
+  const { enabled: reminderEnabled, hour, minute } = reminder;
+
+  return {
+    theme,
+    browser,
+    customSources: customSources.map(({ id, title, template }) => ({ id, title, template })),
+    priorityWeights: { frequency, recency, forgetting, performance, importance },
+    reminder: { enabled: reminderEnabled, hour, minute },
+    directionId,
+    enabledDirections,
+    deckDisplay: deckDisplay === 'always' || deckDisplay === 'when-needed' || deckDisplay === 'hidden'
+      ? deckDisplay : defaults.deckDisplay,
+    deckSort: deckSort === 'personal' || deckSort === 'name' || deckSort === 'recent' ? deckSort : defaults.deckSort,
+    activeDeckId: hasText(activeDeckId) && (!collections || collections.some(({ id }) => id === activeDeckId))
+      ? activeDeckId : null,
+    installedDecks: uniqueStrings(value.installedDecks),
+    reviewPresets: normalizePresets(value.reviewPresets),
+  };
 }
 
 function checkRows<T extends { id: string }>(
@@ -158,7 +224,12 @@ function checkRows<T extends { id: string }>(
 }
 
 export function encodeJsonBackup(data: AppData): string {
-  return JSON.stringify({ format: BACKUP_FORMAT, version: BACKUP_VERSION, data }, null, 2);
+  const { words, collections, lookups, reviews, settings } = data;
+  return JSON.stringify({
+    format: BACKUP_FORMAT,
+    version: BACKUP_VERSION,
+    data: { words, collections, lookups, reviews, settings: normalizeSettings(settings, collections) },
+  }, null, 2);
 }
 
 export function decodeJsonBackup(contents: string): AppData {
@@ -175,14 +246,14 @@ export function decodeJsonBackup(contents: string): AppData {
     payload = payload.data;
   }
   if (!isObject(payload)) throw new Error('Ожидается резервная копия словаря в JSON.');
-  const { words, collections, lookups, reviews, settings } = payload;
-  if (!isSettings(settings)) throw new Error('В JSON повреждён раздел «Настройки».');
+  const { words, lookups, reviews, settings } = payload;
+  const collections = checkRows(payload.collections, isCollection, 'Подборки');
   return {
     words: checkRows(words, isWord, 'Карточки'),
-    collections: checkRows(collections, isCollection, 'Подборки'),
+    collections,
     lookups: checkRows(lookups, isLookup, 'Обращения'),
     reviews: checkRows(reviews, isReview, 'Повторения'),
-    settings,
+    settings: normalizeSettings(settings, collections),
   };
 }
 

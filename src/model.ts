@@ -4,9 +4,11 @@ export const DIRECTIONS: Direction[] = [
   { id: 'en-ru', from: 'en', to: 'ru', label: 'Анг → Рус' },
   { id: 'ru-en', from: 'ru', to: 'en', label: 'Рус → Анг' },
   { id: 'ru-ru', from: 'ru', to: 'ru', label: 'Рус → Рус' },
+  { id: 'en-en', from: 'en', to: 'en', label: 'Анг → Анг' },
 ];
 export const DEFAULT_DIRECTION = 'ru-ru';
-export const directionFor = (id: string) => DIRECTIONS.find(direction => direction.id === id) ?? DIRECTIONS[2];
+export const directionFor = (id: string) => DIRECTIONS.find(direction => direction.id === id)
+  ?? DIRECTIONS.find(direction => direction.id === DEFAULT_DIRECTION)!;
 export const languageName = (code: string) => LANGUAGES[code] ?? code.toUpperCase();
 
 export type QuestionType = 'flashcard' | 'choice' | 'reverse' | 'translation' | 'cloze' | 'explain';
@@ -63,6 +65,16 @@ export type Review = {
 export type CustomSource = { id: string; title: string; template: string };
 export type PriorityWeights = { frequency: number; recency: number; forgetting: number; performance: number; importance: number };
 export const DEFAULT_WEIGHTS: PriorityWeights = { frequency: 25, recency: 15, forgetting: 25, performance: 15, importance: 20 };
+export type PracticePreset = {
+  id: string;
+  name: string;
+  dueOnly: boolean;
+  collectionIds: string[];
+  languages: string[];
+  types: QuestionType[];
+  count: number;
+  checkMode: 'immediate' | 'deferred';
+};
 export type Settings = {
   theme: 'system' | 'light' | 'dark';
   browser: 'in-app' | 'external';
@@ -70,6 +82,12 @@ export type Settings = {
   priorityWeights: PriorityWeights;
   reminder: { enabled: boolean; hour: number; minute: number };
   directionId: string;
+  enabledDirections: string[];
+  activeDeckId: string | null;
+  deckDisplay: 'always' | 'when-needed' | 'hidden';
+  deckSort: 'personal' | 'name' | 'recent';
+  installedDecks: string[];
+  reviewPresets: PracticePreset[];
 };
 export type AppData = {
   words: Word[];
@@ -87,7 +105,42 @@ export function defaultSettings(): Settings {
     priorityWeights: { ...DEFAULT_WEIGHTS },
     reminder: { enabled: false, hour: 19, minute: 0 },
     directionId: DEFAULT_DIRECTION,
+    enabledDirections: DIRECTIONS.map(direction => direction.id),
+    activeDeckId: null,
+    deckDisplay: 'when-needed',
+    deckSort: 'personal',
+    installedDecks: [],
+    reviewPresets: [],
   };
+}
+
+export function enabledDirections(settings: Pick<Settings, 'enabledDirections'>): Direction[] {
+  const visible = DIRECTIONS.filter(direction => settings.enabledDirections?.includes(direction.id));
+  return visible.length ? visible : DIRECTIONS;
+}
+
+export function activeDeck(data: AppData) {
+  return data.collections.find(deck => deck.id === data.settings.activeDeckId);
+}
+
+export function sortDecks(data: AppData): Collection[] {
+  if (data.settings.deckSort === 'name') {
+    return [...data.collections].sort((a, b) => a.name.localeCompare(b.name, 'ru'));
+  }
+  if (data.settings.deckSort !== 'recent') return data.collections;
+
+  const wordActivity = new Map<string, number>();
+  const deckActivity = new Map<string, number>();
+  for (const event of [...data.lookups, ...data.reviews]) {
+    wordActivity.set(event.wordId, Math.max(event.at, wordActivity.get(event.wordId) ?? 0));
+  }
+  for (const word of data.words) {
+    const time = Math.max(word.updatedAt, wordActivity.get(word.id) ?? 0);
+    for (const id of word.collectionIds) {
+      deckActivity.set(id, Math.max(time, deckActivity.get(id) ?? 0));
+    }
+  }
+  return [...data.collections].sort((a, b) => (deckActivity.get(b.id) ?? 0) - (deckActivity.get(a.id) ?? 0));
 }
 
 export function emptyData(): AppData {

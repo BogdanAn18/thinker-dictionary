@@ -7,6 +7,18 @@
     },
     "production": {
       "android": { "buildType": "app-bundle" }
+    },
+    "rustore-sandbox": {
+      "distribution": "internal",
+      "environment": "preview",
+      "android": { "buildType": "apk" },
+      "env": { "LEXICON_RUSTORE_MODE": "sandbox" }
+    },
+    "rustore-production": {
+      "distribution": "store",
+      "environment": "production",
+      "android": { "buildType": "apk" },
+      "env": { "LEXICON_RUSTORE_MODE": "production" }
     }
   }
 }

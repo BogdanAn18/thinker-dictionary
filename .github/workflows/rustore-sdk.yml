@@ -1,0 +1,38 @@
+name: RuStore SDK compile check
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  compile:
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    env:
+      CI: '1'
+      EXPO_NO_TELEMETRY: '1'
+      # Reserved for compilation only. This job never installs or launches the app.
+      LEXICON_RUSTORE_MODE: sandbox
+      LEXICON_RUSTORE_CONSOLE_ID: '1'
+      LEXICON_RUSTORE_PRODUCT_ID: compile_check
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407 # v3
+        with:
+          packages: 'platform-tools platforms;android-36 build-tools;36.0.0 ndk;27.1.12297006 cmake;3.22.1'
+      - uses: gradle/actions/setup-gradle@v4
+      - run: npm ci
+      - run: npx expo prebuild --platform android --no-install
+      - name: Compile the configured RuStore bridge
+        working-directory: android
+        run: ./gradlew :lexicon-rustore-pro:compileDebugKotlin :app:processDebugMainManifest --no-daemon -PreactNativeArchitectures=x86_64

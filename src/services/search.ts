@@ -14,8 +14,11 @@ export const BUILTIN_SOURCES: SearchSource[] = [
   { id: 'wikipedia', title: 'Википедия', builtin: 'wikipedia' },
 ];
 
-export function getSources(settings: Pick<Settings, 'customSources'>): SearchSource[] {
-  return [...BUILTIN_SOURCES, ...settings.customSources];
+export function getSources(settings: Pick<Settings, 'customSources'>, directionId?: string): SearchSource[] {
+  const builtins = directionId === 'en-en'
+    ? BUILTIN_SOURCES.filter(source => source.id !== 'gramota')
+    : BUILTIN_SOURCES;
+  return [...builtins, ...settings.customSources];
 }
 
 function webUrl(value: string) {
@@ -52,7 +55,8 @@ export function buildSearchUrl(source: SearchSource, query: string, directionId:
       .replace(/\{to\}/g, encodeURIComponent(direction.to));
   }
 
-  const qualifier = direction.from === direction.to ? 'значение'
+  const qualifier = direction.id === 'en-en' ? 'definition'
+    : direction.from === direction.to ? 'значение'
     : direction.to === 'en' ? 'перевод на английский'
     : direction.to === 'ru' ? 'перевод на русский'
     : `перевод ${direction.from} ${direction.to}`;
@@ -62,11 +66,13 @@ export function buildSearchUrl(source: SearchSource, query: string, directionId:
   switch (source.builtin) {
     case 'google': return `https://www.google.com/search?q=${qualified}`;
     case 'yandex': return `https://yandex.ru/search/?text=${qualified}`;
-    case 'cambridge':
+    case 'cambridge': {
       // Cambridge indexes its bilingual dictionary by English headwords.
+      const dataset = direction.to === 'ru' ? 'english-russian' : 'english';
       return direction.from === 'en'
-        ? `https://dictionary.cambridge.org/search/direct/?datasetsearch=english-russian&q=${encoded}`
+        ? `https://dictionary.cambridge.org/search/direct/?datasetsearch=${dataset}&q=${encoded}`
         : `https://www.google.com/search?q=${encodeURIComponent(`site:dictionary.cambridge.org ${cleaned}`)}`;
+    }
     case 'gramota': return `https://gramota.ru/poisk?mode=slovari&query=${encoded}`;
     case 'wiktionary': return `https://${wikiLanguage}.wiktionary.org/w/index.php?search=${encoded}`;
     case 'wikipedia': return `https://${wikiLanguage}.wikipedia.org/w/index.php?search=${encoded}`;

@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  BackHandler, Keyboard, Modal, Pressable, StyleSheet, View,
+  BackHandler, Keyboard, KeyboardAvoidingView, Modal, Platform, Pressable, StyleSheet, View,
 } from 'react-native';
-import { buildSession, matchesAnswer, QUESTION_LABELS, type Question, type SessionConfig } from '../learning';
-import { languageName, type AppData, type QuestionType, type Rating } from '../model';
+import { buildSession, matchesAnswer, QUESTION_LABELS, type Question } from '../learning';
+import { activeDeck, languageName, makeId, normalizeTerm, type AppData, type PracticePreset, type QuestionType, type Rating } from '../model';
 import { Button, Chip, Icon, IconButton, Input, Page, Panel, Txt, useTheme, type IconName } from '../ui';
-import { newSession, recordRating, recordResponse, type CheckMode, type ReviewSession } from './reviewSession';
+import { presetFilters, type PracticeFilters } from './reviewPresets';
+import { newSession, recordRating, recordResponse, type ReviewSession } from './reviewSession';
 
 const TASKS: QuestionType[] = ['flashcard', 'choice', 'reverse', 'translation', 'cloze', 'explain'];
 const COUNTS = [5, 10, 20, 30];
@@ -31,7 +32,12 @@ type ReviewScreenProps = {
   onReview: (wordId: string, type: QuestionType, rating: Rating, answer: string) => void;
   onDictionary: () => void;
   onSessionActive?: (active: boolean) => void;
+  pro?: boolean;
+  onOpenPro?: () => void;
+  onReviewPresetsChange?: (presets: PracticePreset[]) => void;
 };
+
+type PresetDraft = { id?: string; name: string };
 
 function toggled<T>(values: T[], value: T): T[] {
   return values.includes(value) ? values.filter(item => item !== value) : [...values, value];
@@ -45,27 +51,84 @@ function countLabel(count: number) {
   return `${count} вопросов`;
 }
 
-export function ReviewScreen({ data, dueOnly, now = Date.now(), onReview, onDictionary, onSessionActive }: ReviewScreenProps) {
+export function ReviewScreen({
+  data, dueOnly, now = Date.now(), onReview, onDictionary, onSessionActive,
+  pro = false, onOpenPro, onReviewPresetsChange,
+}: ReviewScreenProps) {
   const theme = useTheme();
-  const [onlyDue, setOnlyDue] = useState(dueOnly);
-  const [collectionIds, setCollections] = useState<string[]>([]);
-  const [languages, setLanguages] = useState<string[]>([]);
-  const [types, setTypes] = useState<QuestionType[]>([]);
-  const [count, setCount] = useState(10);
-  const [checkMode, setCheckMode] = useState<CheckMode>('immediate');
+  const [filters, setFilters] = useState<PracticeFilters>(() => {
+    const deck = activeDeck(data);
+    return { dueOnly, collectionIds: deck ? [deck.id] : [], languages: [], types: [], count: 10, checkMode: 'immediate' };
+  });
   const [session, setSession] = useState<ReviewSession | null>(null);
+  const [presetDraft, setPresetDraft] = useState<PresetDraft | null>(null);
+  const [presetError, setPresetError] = useState('');
+  const [presetNotice, setPresetNotice] = useState('');
 
-  const availableLanguages = useMemo(() => [...new Set(data.words.map(word => word.language))].sort(), [data.words]);
-  const config = useMemo<SessionConfig>(() => ({ dueOnly: onlyDue, collectionIds, languages, types, count }), [onlyDue, collectionIds, languages, types, count]);
-  const available = useMemo(() => session ? 0 : buildSession(data, config, now, () => 0.5).length, [data, config, now, session]);
+  const { dueOnly: onlyDue, collectionIds, languages, types, count, checkMode } = filters;
+  const availableLanguages = useMemo(() => [...new Set([...data.words.map(word => word.language), ...languages])].sort(), [data.words, languages]);
+  const available = useMemo(() => session ? 0 : buildSession(data, filters, now, () => 0.5).length, [data, filters, now, session]);
   const active = Boolean(session && session.phase !== 'results');
+  const canSavePresets = pro && Boolean(onReviewPresetsChange);
+  const presets = data.settings.reviewPresets ?? [];
+  const countOptions = COUNTS.includes(count) ? COUNTS : [...COUNTS, count].sort((a, b) => a - b);
 
   useEffect(() => onSessionActive?.(active), [active, onSessionActive]);
   useEffect(() => () => onSessionActive?.(false), [onSessionActive]);
-  useEffect(() => setOnlyDue(dueOnly), [dueOnly]);
+  useEffect(() => setFilters(current => current.dueOnly === dueOnly ? current : { ...current, dueOnly }), [dueOnly]);
+
+  function changeFilter<K extends keyof PracticeFilters>(key: K, value: PracticeFilters[K]) {
+    setFilters(current => ({ ...current, [key]: value }));
+    setPresetNotice('');
+  }
+
+  function applyPreset(preset: PracticePreset) {
+    if (!canSavePresets) return;
+    const restored = presetFilters(preset, data.collections);
+    if (!restored) {
+      setPresetNotice('Подборки из этой тренировки удалены. Выберите новые фильтры и сохраните тренировку заново.');
+      return;
+    }
+    setFilters(restored);
+    setPresetNotice(restored.collectionIds.length === preset.collectionIds.length
+      ? `Применена тренировка «${preset.name}».`
+      : `Применена тренировка «${preset.name}». Некоторые подборки удалены.`);
+  }
+
+  function editPreset(preset?: PracticePreset) {
+    if (!canSavePresets) return;
+    setPresetError('');
+    setPresetDraft(preset ? { id: preset.id, name: preset.name } : { name: '' });
+  }
+
+  function savePreset() {
+    if (!pro || !onReviewPresetsChange || !presetDraft) return;
+    const name = presetDraft.name.trim();
+    if (!name) {
+      setPresetError('Введите название тренировки.');
+      return;
+    }
+    if (presets.some(preset => preset.id !== presetDraft.id && normalizeTerm(preset.name) === normalizeTerm(name))) {
+      setPresetError('Тренировка с таким названием уже есть.');
+      return;
+    }
+    const { id } = presetDraft;
+    onReviewPresetsChange(id
+      ? presets.map(preset => preset.id === id ? { ...preset, name } : preset)
+      : [...presets, { ...filters, id: makeId(), name }]);
+    setPresetDraft(null);
+    setPresetNotice(id ? `Тренировка переименована в «${name}».` : `Сохранена тренировка «${name}».`);
+  }
+
+  function deletePreset() {
+    if (!pro || !onReviewPresetsChange || !presetDraft?.id) return;
+    onReviewPresetsChange(presets.filter(preset => preset.id !== presetDraft.id));
+    setPresetDraft(null);
+    setPresetNotice('Сохранённая тренировка удалена.');
+  }
 
   function start() {
-    const questions = buildSession(data, config);
+    const questions = buildSession(data, filters);
     if (questions.length > 0) setSession(newSession(questions, checkMode));
   }
 
@@ -102,47 +165,118 @@ export function ReviewScreen({ data, dueOnly, now = Date.now(), onReview, onDict
         <SetupHeading />
         <View style={styles.setup}>
           {available === 0 && <SetupNotice totalWords={data.words.length} onlyDue={onlyDue} types={types} onDictionary={onDictionary} />}
+          {canSavePresets ? (
+            <SavedPractice presets={presets} notice={presetNotice} onApply={applyPreset} onEdit={editPreset} />
+          ) : !pro && onOpenPro ? (
+            <Button kind="secondary" label="Сохранённые тренировки · Pro" icon="lock-closed-outline" onPress={onOpenPro} />
+          ) : null}
           <Group title="Слова">
-            <Chip style={styles.setupChip} label="К повторению" selected={onlyDue} onPress={() => setOnlyDue(true)} />
-            <Chip style={styles.setupChip} label="Весь словарь" selected={!onlyDue} onPress={() => setOnlyDue(false)} />
+            <Chip style={styles.setupChip} label="К повторению" selected={onlyDue} onPress={() => changeFilter('dueOnly', true)} />
+            <Chip style={styles.setupChip} label="Весь словарь" selected={!onlyDue} onPress={() => changeFilter('dueOnly', false)} />
           </Group>
           <Group title="Виды заданий">
-            <Chip style={styles.setupChip} label="Смешанный режим" selected={types.length === 0} onPress={() => setTypes([])} />
+            <Chip style={styles.setupChip} label="Смешанный режим" selected={types.length === 0} onPress={() => changeFilter('types', [])} />
             {TASKS.map(type => (
-              <Chip style={styles.setupChip} key={type} label={QUESTION_LABELS[type]} selected={types.includes(type)} onPress={() => setTypes(toggled(types, type))} />
+              <Chip style={styles.setupChip} key={type} label={QUESTION_LABELS[type]} selected={types.includes(type)} onPress={() => changeFilter('types', toggled(types, type))} />
             ))}
           </Group>
           <Group title="Количество вопросов">
-            {COUNTS.map(value => (
-              <Chip style={styles.setupChip} key={value} label={String(value)} selected={value === count} onPress={() => setCount(value)} />
+            {countOptions.map(value => (
+              <Chip style={styles.setupChip} key={value} label={String(value)} selected={value === count} onPress={() => changeFilter('count', value)} />
             ))}
           </Group>
           {data.collections.length > 0 && (
             <Group title="Подборки">
-              <Chip style={styles.setupChip} label="Все" selected={collectionIds.length === 0} onPress={() => setCollections([])} />
+              <Chip style={styles.setupChip} label="Все" selected={collectionIds.length === 0} onPress={() => changeFilter('collectionIds', [])} />
               {data.collections.map(collection => (
-                <Chip style={styles.setupChip} key={collection.id} label={collection.name} selected={collectionIds.includes(collection.id)} onPress={() => setCollections(toggled(collectionIds, collection.id))} />
+                <Chip style={styles.setupChip} key={collection.id} label={collection.name} selected={collectionIds.includes(collection.id)} onPress={() => changeFilter('collectionIds', toggled(collectionIds, collection.id))} />
               ))}
             </Group>
           )}
           {availableLanguages.length > 0 && (
             <Group title="Языки">
-              <Chip style={styles.setupChip} label="Все" selected={languages.length === 0} onPress={() => setLanguages([])} />
+              <Chip style={styles.setupChip} label="Все" selected={languages.length === 0} onPress={() => changeFilter('languages', [])} />
               {availableLanguages.map(language => (
-                <Chip style={styles.setupChip} key={language} label={languageName(language)} selected={languages.includes(language)} onPress={() => setLanguages(toggled(languages, language))} />
+                <Chip style={styles.setupChip} key={language} label={languageName(language)} selected={languages.includes(language)} onPress={() => changeFilter('languages', toggled(languages, language))} />
               ))}
             </Group>
           )}
           <Group title="Проверка ответов">
-            <Chip style={styles.setupChip} label="Сразу" selected={checkMode === 'immediate'} onPress={() => setCheckMode('immediate')} />
-            <Chip style={styles.setupChip} label="В конце" selected={checkMode === 'deferred'} onPress={() => setCheckMode('deferred')} />
+            <Chip style={styles.setupChip} label="Сразу" selected={checkMode === 'immediate'} onPress={() => changeFilter('checkMode', 'immediate')} />
+            <Chip style={styles.setupChip} label="В конце" selected={checkMode === 'deferred'} onPress={() => changeFilter('checkMode', 'deferred')} />
           </Group>
         </View>
       </Page>
       <View style={[styles.setupFooter, { borderColor: theme.border, backgroundColor: theme.bg }]}>
-        <Button style={styles.primary} label={available ? `Начать · ${countLabel(available)}` : 'Начать тестирование'} disabled={!available} onPress={start} icon="arrow-forward-outline" />
+        {canSavePresets && <Button kind="secondary" style={styles.primary} label="Сохранить" icon="bookmark-outline" onPress={() => editPreset()} />}
+        <Button style={[styles.primary, styles.startButton]} label={available ? `Начать · ${countLabel(available)}` : 'Начать тестирование'} disabled={!available} onPress={start} icon="arrow-forward-outline" />
       </View>
+      {canSavePresets && presetDraft && (
+        <Modal transparent animationType="fade" visible onRequestClose={() => setPresetDraft(null)}>
+          <KeyboardAvoidingView style={styles.modalBackdrop} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+            <Panel style={styles.dialog} accessibilityViewIsModal>
+              <Txt accessibilityRole="header" variant="heading">{presetDraft.id ? 'Название тренировки' : 'Сохранить тренировку'}</Txt>
+              <Input
+                accessibilityLabel="Название тренировки"
+                placeholder="Например, английский на вечер"
+                value={presetDraft.name}
+                maxLength={60}
+                returnKeyType="done"
+                onSubmitEditing={savePreset}
+                onChangeText={name => { setPresetDraft({ ...presetDraft, name }); setPresetError(''); }}
+              />
+              {presetError ? <Txt variant="small" color={theme.danger} accessibilityLiveRegion="polite">{presetError}</Txt> : null}
+              <Button label="Сохранить" onPress={savePreset} />
+              {presetDraft.id && <Button kind="danger" label="Удалить сохранённую тренировку" onPress={deletePreset} />}
+              <Button kind="ghost" label="Отмена" onPress={() => setPresetDraft(null)} />
+            </Panel>
+          </KeyboardAvoidingView>
+        </Modal>
+      )}
     </View>
+  );
+}
+
+function SavedPractice({ presets, notice, onApply, onEdit }: {
+  presets: PracticePreset[];
+  notice: string;
+  onApply: (preset: PracticePreset) => void;
+  onEdit: (preset: PracticePreset) => void;
+}) {
+  const theme = useTheme();
+  const [expanded, setExpanded] = useState(presets.length <= 3);
+  return (
+    <Panel style={styles.presetPanel}>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel="Сохранённые тренировки"
+        accessibilityState={{ expanded }}
+        onPress={() => setExpanded(current => !current)}
+        style={styles.presetHeader}
+      >
+        <Icon name="bookmark-outline" size={19} color={theme.green} />
+        <Txt variant="label" style={styles.presetName}>Сохранённые тренировки</Txt>
+        <Txt variant="small" color={theme.muted}>{presets.length}</Txt>
+        <Icon name={expanded ? 'chevron-up' : 'chevron-down'} size={18} color={theme.muted} />
+      </Pressable>
+      {expanded && (presets.length ? presets.map(preset => (
+        <View key={preset.id} style={[styles.presetRow, { borderColor: theme.border }]}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={`Применить тренировку «${preset.name}»`}
+            onPress={() => onApply(preset)}
+            style={({ pressed }) => [styles.presetAction, { opacity: pressed ? 0.65 : 1 }]}
+          >
+            <Txt numberOfLines={2} style={styles.presetName}>{preset.name}</Txt>
+            <Icon name="arrow-forward-outline" size={17} color={theme.green} />
+          </Pressable>
+          <IconButton name="ellipsis-horizontal" label={`Изменить тренировку «${preset.name}»`} onPress={() => onEdit(preset)} />
+        </View>
+      )) : (
+        <Txt variant="small" color={theme.muted}>Выберите параметры ниже и нажмите «Сохранить».</Txt>
+      ))}
+      {notice ? <Txt variant="small" color={theme.green} accessibilityLiveRegion="polite">{notice}</Txt> : null}
+    </Panel>
   );
 }
 
@@ -392,10 +526,16 @@ function Results({ session, onRestart, onDictionary }: { session: ReviewSession;
 
 const styles = StyleSheet.create({
   setupFrame: { flex: 1 },
-  setupFooter: { width: '100%', maxWidth: 620, alignSelf: 'center', borderTopWidth: StyleSheet.hairlineWidth, paddingHorizontal: 22, paddingVertical: 8 },
+  setupFooter: { flexDirection: 'row', gap: 8, width: '100%', maxWidth: 620, alignSelf: 'center', borderTopWidth: StyleSheet.hairlineWidth, paddingHorizontal: 22, paddingVertical: 8 },
+  startButton: { flex: 1 },
   setupHeading: { gap: 7 },
   subtitle: { fontSize: 15, lineHeight: 22 },
   setup: { gap: 23, marginTop: 24 },
+  presetPanel: { gap: 8, paddingVertical: 10 },
+  presetHeader: { minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 9 },
+  presetRow: { flexDirection: 'row', alignItems: 'center', gap: 8, borderTopWidth: StyleSheet.hairlineWidth, paddingTop: 8 },
+  presetAction: { flex: 1, minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 6, paddingVertical: 4, paddingRight: 4 },
+  presetName: { flex: 1 },
   group: { gap: 9 },
   groupLabel: { fontFamily: 'Manrope_700Bold', fontSize: 16, lineHeight: 22 },
   chipRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 7 },

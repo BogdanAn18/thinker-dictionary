@@ -1,9 +1,9 @@
 import React, { useMemo, useRef } from 'react';
-import { Keyboard, Platform, Pressable, StyleSheet, TextInput, View } from 'react-native';
+import { Keyboard, Platform, Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
 import { getDueDates } from '../learning';
-import { DIRECTIONS, directionFor, normalizeTerm, pluralWords, type AppData, type Word } from '../model';
+import { activeDeck, directionFor, enabledDirections, normalizeTerm, pluralWords, sortDecks, type AppData, type Word } from '../model';
 import { buildSearchUrl, getSources, openUrl } from '../services/search';
-import { Button, Icon, Page, Txt, useTheme, type IconName } from '../ui';
+import { Button, Chip, Icon, Page, Txt, useTheme, type IconName } from '../ui';
 
 type Props = {
   data: AppData;
@@ -16,6 +16,8 @@ type Props = {
   onAddWord: (term?: string) => void;
   onDictionary: () => void;
   onReview: () => void;
+  onOpenDecks: () => void;
+  onSelectDeck: (id: string | null) => void;
   onError: (message: string) => void;
   now: number;
 };
@@ -48,20 +50,28 @@ function WordRow({ word, onOpen }: { word: Word; onOpen: () => void }) {
 
 export function HomeScreen({
   data, query, searched, onQuery, onDirection, onSearch, onOpenWord, onAddWord,
-  onDictionary, onReview, onError, now,
+  onDictionary, onReview, onOpenDecks, onSelectDeck, onError, now,
 }: Props) {
   const theme = useTheme();
   const searchInput = useRef<TextInput>(null);
   const direction = directionFor(data.settings.directionId);
+  const directions = enabledDirections(data.settings);
+  const selectedDeck = activeDeck(data);
+  const decks = useMemo(() => sortDecks(data), [data]);
+  const showDecks = data.settings.deckDisplay === 'always'
+    || (data.settings.deckDisplay === 'when-needed' && (decks.length > 1 || Boolean(selectedDeck)));
   const dueDates = useMemo(() => getDueDates(data), [data]);
-  const due = [...dueDates.values()].filter(at => at !== null && at <= now).length;
+  const due = data.words.filter(word => {
+    const at = dueDates.get(word.id);
+    return at != null && at <= now && (!selectedDeck || word.collectionIds.includes(selectedDeck.id));
+  }).length;
   const recent = useMemo(() => {
     const times = new Map<string, number>();
     for (const event of data.lookups) times.set(event.wordId, Math.max(event.at, times.get(event.wordId) ?? 0));
-    return data.words.filter(word => times.has(word.id))
+    return data.words.filter(word => times.has(word.id) && (!selectedDeck || word.collectionIds.includes(selectedDeck.id)))
       .sort((a, b) => times.get(b.id)! - times.get(a.id)!)
       .slice(0, 4);
-  }, [data.lookups, data.words]);
+  }, [data.lookups, data.words, selectedDeck]);
 
   const resultQuery = query.trim();
   const alternate = searched && resultQuery
@@ -86,7 +96,7 @@ export function HomeScreen({
 
       <View style={[styles.searchPanel, { backgroundColor: theme.surface, borderColor: theme.border }]}>
         <View style={[styles.directions, { backgroundColor: theme.surfaceAlt }]} accessibilityLabel="Направление перевода">
-          {DIRECTIONS.map(item => (
+          {directions.map(item => (
             <Pressable
               key={item.id}
               onPress={() => onDirection(item.id)}
@@ -153,7 +163,7 @@ export function HomeScreen({
             </View>
             <Txt color={theme.muted}>Откройте источник, затем сохраните подходящее определение в карточку.</Txt>
             <View style={styles.sources}>
-              {getSources(data.settings).map(source => (
+              {getSources(data.settings, direction.id).map(source => (
                 <Pressable
                   key={source.id}
                   accessibilityRole="button"
@@ -180,6 +190,24 @@ export function HomeScreen({
         </View>
       ) : (
         <>
+          {selectedDeck && !showDecks ? <Txt variant="small" color={theme.muted}>Активный набор · {selectedDeck.name}</Txt> : null}
+          {showDecks ? (
+            <View style={styles.deckRow}>
+              <View style={styles.sectionHeader}>
+                <Txt variant="label" color={theme.muted}>Активный набор</Txt>
+                <Pressable accessibilityRole="button" onPress={onOpenDecks} style={styles.allButton}>
+                  <Txt variant="label" color={theme.green}>Наборы карточек</Txt>
+                  <Icon name="chevron-forward" size={15} color={theme.green} />
+                </Pressable>
+              </View>
+              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.deckChips}>
+                <Chip label="Все слова" selected={!selectedDeck} onPress={() => onSelectDeck(null)} />
+                {decks.map(deck => <Chip key={deck.id} label={deck.name} selected={selectedDeck?.id === deck.id} onPress={() => onSelectDeck(deck.id)} />)}
+              </ScrollView>
+            </View>
+          ) : data.settings.deckDisplay !== 'hidden' ? (
+            <Button label="Наборы карточек" kind="secondary" icon="albums-outline" onPress={onOpenDecks} />
+          ) : null}
           <Pressable
             accessibilityRole="button"
             accessibilityLabel={`Повторение. К повторению ${due} ${pluralWords(due)}. Начать тест`}
@@ -245,6 +273,8 @@ export function HomeScreen({
 }
 
 const styles = StyleSheet.create({
+  deckRow: { gap: 5 },
+  deckChips: { gap: 7, alignItems: 'center' },
   page: { gap: 20, paddingTop: 16 },
   intro: { gap: 4 },
   title: { fontSize: 37, lineHeight: 44, letterSpacing: -1.6 },

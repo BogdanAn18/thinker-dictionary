@@ -10,16 +10,20 @@ import {
   Modal, Platform, Pressable, StyleSheet, View, useColorScheme,
 } from 'react-native';
 import { SafeAreaProvider, SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
+import { getProEntitlement, restorePro, type ProEntitlement } from './src/billing';
 import { exportBackup, mergeCsvBackup, readBackup, readTextFile, type BackupFormat } from './src/data/backup';
 import { loadData, saveData } from './src/data/repository';
 import { decodeTextImport } from './src/data/text-import';
+import { getInstalledDeck, getStarterDeck, installDeck } from './src/decks';
 import { applyReview } from './src/learning';
 import {
-  createWord, emptyData, makeId, normalizeTerm,
-  type AppData, type Collection, type QuestionType, type Rating, type Settings, type Word,
+  activeDeck, createWord, emptyData, enabledDirections, makeId, normalizeTerm,
+  type AppData, type Collection, type PracticePreset, type QuestionType, type Rating, type Settings, type Word,
 } from './src/model';
 import { DictionaryScreen } from './src/screens/DictionaryScreen';
+import { DecksScreen } from './src/screens/DecksScreen';
 import { HomeScreen } from './src/screens/HomeScreen';
+import { ProScreen } from './src/screens/ProScreen';
 import { ReviewScreen } from './src/screens/ReviewScreen';
 import { SettingsScreen } from './src/screens/SettingsScreen';
 import { StatisticsScreen } from './src/screens/StatisticsScreen';
@@ -29,7 +33,8 @@ import { listenSharedText } from './src/services/sharing';
 import { Button, dark, Icon, IconButton, light, ThemeContext, Txt, useTheme, type IconName } from './src/ui';
 
 type Tab = 'home' | 'dictionary' | 'review' | 'statistics';
-type Overlay = { kind: 'settings' } | { kind: 'word'; id: string } | { kind: 'new'; word: Word };
+type UtilityOverlay = { kind: 'settings' | 'decks' | 'pro'; previous?: UtilityOverlay };
+type Overlay = UtilityOverlay | { kind: 'word'; id: string } | { kind: 'new'; word: Word };
 type Confirmation = { title: string; details: string; label: string; execute: () => void };
 type Notice = { message: string; retry?: () => void };
 
@@ -39,12 +44,13 @@ const tabs: { id: Tab; label: string; icon: IconName; selectedIcon: IconName }[]
   { id: 'review', label: 'Тестирование', icon: 'layers-outline', selectedIcon: 'layers' },
   { id: 'statistics', label: 'Статистика', icon: 'stats-chart-outline', selectedIcon: 'stats-chart' },
 ];
+const PURCHASE_RECHECK_INTERVAL = 24 * 60 * 60 * 1000;
 
 export default function App() {
-  return <SafeAreaProvider><Slovnik /></SafeAreaProvider>;
+  return <SafeAreaProvider><Lexicon /></SafeAreaProvider>;
 }
 
-function Slovnik() {
+function Lexicon() {
   const scheme = useColorScheme();
   const [fontsLoaded, fontError] = useFonts({ ...Ionicons.font, Manrope_500Medium, Manrope_700Bold, Manrope_800ExtraBold });
   const [data, setData] = useState<AppData | null>(null);
@@ -63,12 +69,27 @@ function Slovnik() {
   const reduceMotion = useRef(false);
   const pendingShared = useRef<string | null>(null);
   const persistentAttempt = useRef(0);
+  const [entitlement, setEntitlement] = useState<ProEntitlement | null>(null);
+  const [previewPro, setPreviewPro] = useState(false);
+  const purchaseRevision = useRef(0);
+  const pro = Boolean(entitlement?.isPro) || (__DEV__ && previewPro);
 
   const themeMode = data?.settings.theme ?? 'system';
   const theme = themeMode === 'dark' || (themeMode === 'system' && scheme === 'dark') ? dark : light;
   const themeIsDark = theme === dark;
   const showError = useCallback((message: string) => setNotice({ message }), []);
-  const closeOverlay = useCallback(() => setOverlay(null), []);
+  const closeOverlay = useCallback(() => setOverlay(current => current && 'previous' in current ? current.previous ?? null : null), []);
+  const openUtility = useCallback((kind: UtilityOverlay['kind']) => {
+    setOverlay(current => {
+      if (current?.kind === kind) return current;
+      const previous = current && (current.kind === 'settings' || current.kind === 'decks' || current.kind === 'pro') ? current : undefined;
+      return { kind, previous };
+    });
+  }, []);
+  const acceptEntitlement = useCallback((value: ProEntitlement) => {
+    purchaseRevision.current += 1;
+    setEntitlement(value);
+  }, []);
 
   const bootstrap = useCallback(async () => {
     setBootError(false);
@@ -84,6 +105,35 @@ function Slovnik() {
     }
   }, []);
   useEffect(() => { void bootstrap(); }, [bootstrap]);
+  useEffect(() => {
+    let active = true;
+    let running = false;
+    let lastAttempt = 0;
+    async function refresh() {
+      if (running) return;
+      running = true;
+      const revision = purchaseRevision.current;
+      try {
+        const cached = await getProEntitlement();
+        if (!active || purchaseRevision.current !== revision) return;
+        setEntitlement(cached);
+        const now = Date.now();
+        if (cached.verifiedAt && (!cached.isPro || now - cached.verifiedAt >= PURCHASE_RECHECK_INTERVAL)
+          && now - lastAttempt >= PURCHASE_RECHECK_INTERVAL) {
+          lastAttempt = now;
+          const checked = await restorePro();
+          if (active && purchaseRevision.current === revision) setEntitlement(checked);
+        }
+      } catch {
+        // Keep the last known state if the native module is temporarily unavailable.
+      } finally {
+        running = false;
+      }
+    }
+    void refresh();
+    const subscription = AppState.addEventListener('change', state => { if (state === 'active') void refresh(); });
+    return () => { active = false; subscription.remove(); };
+  }, []);
   useEffect(() => {
     if (Platform.OS === 'web') {
       document.documentElement.lang = 'ru';
@@ -119,6 +169,13 @@ function Slovnik() {
 
   const updateSettings = useCallback((settings: Settings) => {
     commit(current => ({ ...current, settings }));
+  }, [commit]);
+
+  const selectDeck = useCallback((id: string | null) => {
+    commit(current => {
+      if (id === current.settings.activeDeckId || (id && !current.collections.some(deck => deck.id === id))) return current;
+      return { ...current, settings: { ...current.settings, activeDeckId: id } };
+    });
   }, [commit]);
 
   const registerLookup = useCallback((id: string) => {
@@ -188,7 +245,7 @@ function Slovnik() {
   useEffect(() => {
     const back = BackHandler.addEventListener('hardwareBackPress', () => {
       if (confirmation || sessionActive || overlayKey === 'word' || overlayKey === 'new') return false;
-      if (overlayKey === 'settings') {
+      if (overlayKey) {
         closeOverlay();
         return true;
       }
@@ -213,7 +270,11 @@ function Slovnik() {
 
   function openNew(term = '') {
     Keyboard.dismiss();
-    setOverlay({ kind: 'new', word: createWord(term, dataRef.current?.settings.directionId) });
+    const snapshot = dataRef.current;
+    const deck = snapshot && activeDeck(snapshot);
+    const word = createWord(term, snapshot?.settings.directionId);
+    if (deck) word.collectionIds = [deck.id];
+    setOverlay({ kind: 'new', word });
   }
 
   function storeWord(edited: Word): string | null {
@@ -270,10 +331,25 @@ function Slovnik() {
   function deleteCollection(id: string) {
     commit(current => ({
       ...current, collections: current.collections.filter(collection => collection.id !== id),
+      settings: current.settings.activeDeckId === id ? { ...current.settings, activeDeckId: null } : current.settings,
       words: current.words.map(word => word.collectionIds.includes(id)
         ? { ...word, collectionIds: word.collectionIds.filter(collectionId => collectionId !== id), updatedAt: Date.now() }
         : word),
     }));
+  }
+
+  function addStarterDeck(key: string) {
+    const item = getStarterDeck(key);
+    if (!item || (item.pro && !pro)) return;
+    commit(current => {
+      const next = installDeck(current, key);
+      const installed = getInstalledDeck(next, key);
+      return installed ? { ...next, settings: { ...next.settings, activeDeckId: installed.id } } : next;
+    });
+  }
+
+  function saveReviewPresets(reviewPresets: PracticePreset[]) {
+    if (pro) commit(current => ({ ...current, settings: { ...current.settings, reviewPresets } }));
   }
 
   function storeReview(id: string, type: QuestionType, rating: Rating, answer: string) {
@@ -336,7 +412,7 @@ function Slovnik() {
   }
 
   function changeDirection(id: string) {
-    if (data && data.settings.directionId !== id) {
+    if (data && data.settings.directionId !== id && enabledDirections(data.settings).some(direction => direction.id === id)) {
       updateSettings({ ...data.settings, directionId: id });
       if (searched && query.trim()) showSearch(query, id);
     }
@@ -349,7 +425,15 @@ function Slovnik() {
   if (data && ready) {
     if (overlay?.kind === 'settings') {
       screen = <SettingsScreen settings={data.settings} onChange={updateSettings} onClose={closeOverlay}
-        onExport={exportData} onImport={importData} onReadText={readTextFile} onImportText={importText} />;
+        onExport={exportData} onImport={importData} onReadText={readTextFile} onImportText={importText}
+        onOpenPro={() => openUtility('pro')} onOpenDecks={() => openUtility('decks')} />;
+    } else if (overlay?.kind === 'decks') {
+      screen = <DecksScreen data={data} pro={pro} onClose={closeOverlay} onSelect={selectDeck}
+        onInstall={addStarterDeck} onOpenPro={() => openUtility('pro')}
+        onDictionary={() => { setOverlay(null); selectTab('dictionary'); }} />;
+    } else if (overlay?.kind === 'pro') {
+      screen = <ProScreen entitlement={entitlement} preview={previewPro} onPreview={setPreviewPro}
+        onEntitlement={acceptEntitlement} onClose={closeOverlay} />;
     } else if (overlay?.kind === 'new' || activeWord) {
       const word = overlay?.kind === 'new' ? overlay.word : activeWord!;
       screen = <WordScreen key={word.id} data={data} word={word} isNew={overlay?.kind === 'new'}
@@ -358,10 +442,12 @@ function Slovnik() {
       screen = <HomeScreen data={data} query={query} searched={searched} now={now}
         onQuery={value => { setQuery(value); setSearched(false); }} onDirection={changeDirection}
         onSearch={() => showSearch(query)} onOpenWord={openWord} onAddWord={openNew}
-        onDictionary={() => selectTab('dictionary')} onReview={() => openReview()} onError={showError} />;
+        onDictionary={() => selectTab('dictionary')} onReview={() => openReview()} onError={showError}
+        onOpenDecks={() => openUtility('decks')} onSelectDeck={selectDeck} />;
     } else if (tab === 'review') {
       screen = <ReviewScreen key={reviewScope.key} data={data} dueOnly={reviewScope.dueOnly} now={now}
-        onReview={storeReview} onDictionary={() => selectTab('dictionary')} onSessionActive={setSessionActive} />;
+        onReview={storeReview} onDictionary={() => selectTab('dictionary')} onSessionActive={setSessionActive}
+        pro={pro} onOpenPro={() => openUtility('pro')} onReviewPresetsChange={saveReviewPresets} />;
     } else if (tab === 'statistics') {
       screen = <StatisticsScreen data={data} onOpenWord={id => openWord(id, false)} />;
     }
@@ -372,12 +458,13 @@ function Slovnik() {
         <StatusBar style={themeIsDark ? 'light' : 'dark'} />
         {ready ? (
           <KeyboardAvoidingView style={styles.root} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-            {chrome ? <Header onSettings={() => setOverlay({ kind: 'settings' })} /> : null}
+            {chrome ? <Header onSettings={() => openUtility('settings')} /> : null}
             <Animated.View style={[styles.root, { opacity }]}>
               {tab === 'dictionary' && data ? (
                 <View style={[styles.root, overlay && styles.hidden]} importantForAccessibility={overlay ? 'no-hide-descendants' : 'auto'}>
                   <DictionaryScreen data={data} onOpenWord={openWord} onAddWord={() => openNew()}
-                    onSaveCollection={storeCollection} onDeleteCollection={deleteCollection} />
+                    onSaveCollection={storeCollection} onDeleteCollection={deleteCollection}
+                    onSelectDeck={selectDeck} onOpenDecks={() => openUtility('decks')} />
                 </View>
               ) : null}
               {screen}

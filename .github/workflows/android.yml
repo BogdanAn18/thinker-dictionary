@@ -113,6 +113,6 @@ jobs:
         run: |
           if ! gh release view "$VERSION_TAG" > /dev/null 2>&1; then
             gh release create "$VERSION_TAG" --verify-tag --title "Лексикон $VERSION_TAG" \
-              --notes 'Скачайте lexicon-android.apk и откройте его на Android. В настройках можно импортировать словарь из файла .txt или вставить текст.'
+              --notes 'Четыре направления поиска, каталог наборов и выбор активного набора. Прямой APK с GitHub поддерживает бесплатные возможности. Оплата Pro настраивается отдельно для RuStore.'
           fi
           gh release upload "$VERSION_TAG" artifacts/lexicon-android.apk artifacts/lexicon-android.apk.sha256

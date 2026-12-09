@@ -2,7 +2,7 @@
   "expo": {
     "name": "Лексикон",
     "slug": "lexicon-dictionary",
-    "version": "1.1.0",
+    "version": "1.2.0",
     "orientation": "portrait",
     "scheme": "lexicon",
     "userInterfaceStyle": "automatic",
@@ -10,7 +10,8 @@
     "backgroundColor": "#F7F7F0",
     "android": {
       "package": "app.slovnik.dictionary",
-      "versionCode": 3,
+      "versionCode": 4,
+      "allowBackup": false,
       "adaptiveIcon": {
         "foregroundImage": "./assets/adaptive-icon.png",
         "backgroundColor": "#22382C"
@@ -27,6 +28,7 @@
       "favicon": "./assets/icon.png"
     },
     "plugins": [
+      "./modules/rustore-pro/plugin",
       "expo-sqlite",
       "expo-notifications",
       ["expo-sharing", {

@@ -72,6 +72,18 @@ function similarDefinitions(left: Set<string>, right: Set<string>): boolean {
   return shared >= 2 && shared / (left.size + right.size - shared) >= 0.75;
 }
 
+function definitionGroup(word: Word, text: string): string {
+  const { to } = directionFor(word.directionId);
+  let answerLanguage = to;
+  if (to === 'ru' || to === 'en') {
+    // A bilingual card may keep a definition in either language.
+    const cyrillic = text.match(/[а-яё]/giu)?.length ?? 0;
+    const latin = text.match(/[a-z]/giu)?.length ?? 0;
+    if (cyrillic !== latin) answerLanguage = cyrillic > latin ? 'ru' : 'en';
+  }
+  return `${word.language}:${answerLanguage}`;
+}
+
 function definitionsByLanguage(words: Word[]): Map<string, Definition[]> {
   const entries = new Map<string, Definition[]>();
   for (const word of words) {
@@ -79,9 +91,10 @@ function definitionsByLanguage(words: Word[]): Map<string, Definition[]> {
     if (!text) continue;
     const normalized = normalizeAnswer(text);
     const definition = { word, text, normalized, tokens: tokens(normalized) };
-    const group = entries.get(word.language);
+    const key = definitionGroup(word, text);
+    const group = entries.get(key);
     if (group) group.push(definition);
-    else entries.set(word.language, [definition]);
+    else entries.set(key, [definition]);
   }
   return entries;
 }
@@ -110,7 +123,7 @@ export function getDueDates(data: AppData): Map<string, number | null> {
   const definitions = data.words.some(choiceComesFirst) ? definitionsByLanguage(data.words) : null;
   return new Map(data.words.map(word => {
     const answers = choiceComesFirst(word) ? interpretations(word) : [];
-    const group = definitions?.get(word.language) ?? [];
+    const group = answers.length ? definitions?.get(definitionGroup(word, answers[0])) ?? [] : [];
     const choiceAvailable = Boolean(answers.length && hasDistractors(word, answers, group));
     return [word.id, getDueAt(word, choiceAvailable)];
   }));
@@ -230,7 +243,8 @@ export function buildSession(
   const questions: Question[] = [];
   const usage = new Map<QuestionType, number>();
   for (const word of words) {
-    const group = definitions.get(word.language) ?? [];
+    const firstDefinition = definitions.size ? interpretations(word)[0] : undefined;
+    const group = firstDefinition ? definitions.get(definitionGroup(word, firstDefinition)) ?? [] : [];
     const available = availableExercises(word, types, group).filter(({ type }) => {
       if (!config.dueOnly) return true;
       const skill = skillFor(type);

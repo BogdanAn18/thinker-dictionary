@@ -1,12 +1,12 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Keyboard, Linking, Platform, Pressable, StyleSheet, Switch, TextInput, View } from 'react-native';
 import {
-  DEFAULT_DIRECTION, DEFAULT_WEIGHTS, DIRECTIONS, makeId,
+  DEFAULT_DIRECTION, DEFAULT_WEIGHTS, DIRECTIONS, enabledDirections, makeId,
   type CustomSource, type PriorityWeights, type Settings,
 } from '../model';
 import { BUILTIN_SOURCES, validateSourceTemplate } from '../services/search';
 import { remindersAvailable, syncReminder } from '../services/reminders';
-import { Button, Chip, Icon, IconButton, Input, Page, Panel, Txt, useTheme } from '../ui';
+import { Button, Chip, Icon, IconButton, Input, Page, Panel, Txt, useTheme, type IconName } from '../ui';
 
 type Props = {
   settings: Settings;
@@ -16,6 +16,8 @@ type Props = {
   onImport: () => Promise<void>;
   onReadText: () => Promise<string | null>;
   onImportText: (text: string, directionId: string) => void;
+  onOpenPro: () => void;
+  onOpenDecks: () => void;
 };
 
 const WEIGHTS: { key: keyof PriorityWeights; label: string; description: string }[] = [
@@ -37,6 +39,18 @@ const BROWSERS: { value: Settings['browser']; label: string }[] = [
   { value: 'external', label: 'По умолчанию' },
 ];
 
+const DECK_DISPLAY: { value: Settings['deckDisplay']; label: string }[] = [
+  { value: 'always', label: 'Всегда' },
+  { value: 'when-needed', label: 'По необходимости' },
+  { value: 'hidden', label: 'Скрыть' },
+];
+
+const DECK_SORT: { value: Settings['deckSort']; label: string }[] = [
+  { value: 'personal', label: 'Свой порядок' },
+  { value: 'name', label: 'По названию' },
+  { value: 'recent', label: 'Недавние' },
+];
+
 function formatReminder(reminder: Settings['reminder']) {
   return `${String(reminder.hour).padStart(2, '0')}:${String(reminder.minute).padStart(2, '0')}`;
 }
@@ -47,6 +61,20 @@ function SettingsSection({ title, children }: { title: string; children: ReactNo
       <Txt variant="heading" accessibilityRole="header">{title}</Txt>
       <Panel style={styles.panel}>{children}</Panel>
     </View>
+  );
+}
+
+function SettingsLink({ label, icon, onPress }: { label: string; icon: IconName; onPress: () => void }) {
+  const theme = useTheme();
+  return (
+    <Pressable accessibilityRole="button" accessibilityLabel={label} onPress={onPress}
+      style={({ pressed }) => [styles.quickLink, pressed && styles.quickLinkPressed]}>
+      <View style={[styles.quickLinkIcon, { backgroundColor: theme.softGreen }]}>
+        <Icon name={icon} size={19} color={theme.green} />
+      </View>
+      <Txt variant="body" style={styles.grow}>{label}</Txt>
+      <Icon name="chevron-forward" size={18} color={theme.muted} />
+    </Pressable>
   );
 }
 
@@ -84,12 +112,15 @@ function WeightRow({ label, description, value, onSave }: {
   );
 }
 
-export function SettingsScreen({ settings, onChange, onClose, onExport, onImport, onReadText, onImportText }: Props) {
+export function SettingsScreen({
+  settings, onChange, onClose, onExport, onImport, onReadText, onImportText, onOpenPro, onOpenDecks,
+}: Props) {
   const theme = useTheme();
   const currentSettings = useRef(settings);
   currentSettings.current = settings;
   const [sourceDraft, setSourceDraft] = useState<CustomSource | null>(null);
   const [sourceError, setSourceError] = useState('');
+  const [directionError, setDirectionError] = useState('');
   const [weightError, setWeightError] = useState('');
   const [weightsOpen, setWeightsOpen] = useState(false);
   const [timeDraft, setTimeDraft] = useState(() => formatReminder(settings.reminder));
@@ -102,6 +133,7 @@ export function SettingsScreen({ settings, onChange, onClose, onExport, onImport
   const [textDirection, setTextDirection] = useState(DEFAULT_DIRECTION);
   const [textError, setTextError] = useState('');
   const savedTime = formatReminder(settings.reminder);
+  const activeDirectionIds = enabledDirections(settings).map(direction => direction.id);
 
   useEffect(() => setTimeDraft(savedTime), [savedTime]);
 
@@ -109,6 +141,22 @@ export function SettingsScreen({ settings, onChange, onClose, onExport, onImport
     const next = { ...currentSettings.current, ...patch };
     currentSettings.current = next;
     onChange(next);
+  }
+
+  function toggleDirection(id: string) {
+    const current = currentSettings.current;
+    const active = enabledDirections(current).map(direction => direction.id);
+    const next = active.includes(id) ? active.filter(directionId => directionId !== id) : [...active, id];
+    if (!next.length) {
+      setDirectionError('Оставьте хотя бы одно направление.');
+      return;
+    }
+    const fallbackDirection = next.includes(DEFAULT_DIRECTION) ? DEFAULT_DIRECTION : next[0];
+    setDirectionError('');
+    change({
+      enabledDirections: next,
+      directionId: next.includes(current.directionId) ? current.directionId : fallbackDirection,
+    });
   }
 
   function editSource(source?: CustomSource) {
@@ -216,6 +264,12 @@ export function SettingsScreen({ settings, onChange, onClose, onExport, onImport
         <Txt variant="title" accessibilityRole="header">Настройки</Txt>
       </View>
 
+      <Panel style={styles.quickLinks}>
+        <SettingsLink label="Лексикон Pro" icon="diamond-outline" onPress={onOpenPro} />
+        <View style={[styles.rule, { borderColor: theme.border }]} />
+        <SettingsLink label="Наборы карточек" icon="albums-outline" onPress={onOpenDecks} />
+      </Panel>
+
       <SettingsSection title="Оформление">
         <Txt variant="label" color={theme.muted}>Цветовая тема</Txt>
         <View style={styles.chips}>
@@ -227,6 +281,15 @@ export function SettingsScreen({ settings, onChange, onClose, onExport, onImport
       </SettingsSection>
 
       <SettingsSection title="Поиск">
+        <Txt variant="label" color={theme.muted}>Направления на главной</Txt>
+        <View style={styles.chips}>
+          {DIRECTIONS.map(direction => (
+            <Chip key={direction.id} label={direction.label} selected={activeDirectionIds.includes(direction.id)}
+              style={styles.directionChip} onPress={() => toggleDirection(direction.id)} />
+          ))}
+        </View>
+        {directionError ? <Txt variant="small" color={theme.danger} accessibilityLiveRegion="polite">{directionError}</Txt> : null}
+        <View style={[styles.rule, { borderColor: theme.border }]} />
         <Txt variant="label" color={theme.muted}>Где открывать страницы</Txt>
         <View style={styles.chips}>
           {BROWSERS.map(({ value, label }) => (
@@ -276,6 +339,27 @@ export function SettingsScreen({ settings, onChange, onClose, onExport, onImport
             </View>
           </View>
         ) : <Button kind="secondary" icon="add" label="Добавить источник" onPress={() => editSource()} />}
+      </SettingsSection>
+
+      <SettingsSection title="Отображение наборов">
+        <Txt variant="label" color={theme.muted}>Выбор набора на главной</Txt>
+        <View style={styles.chips}>
+          {DECK_DISPLAY.map(({ value, label }) => (
+            <Chip key={value} label={label} selected={settings.deckDisplay === value}
+              onPress={() => change({ deckDisplay: value })} />
+          ))}
+        </View>
+        {settings.deckDisplay === 'when-needed' ? (
+          <Txt variant="small" color={theme.muted}>Выбор появится, когда есть несколько наборов или выбран один из них.</Txt>
+        ) : null}
+        <View style={[styles.rule, { borderColor: theme.border }]} />
+        <Txt variant="label" color={theme.muted}>Порядок наборов</Txt>
+        <View style={styles.chips}>
+          {DECK_SORT.map(({ value, label }) => (
+            <Chip key={value} label={label} selected={settings.deckSort === value}
+              onPress={() => change({ deckSort: value })} />
+          ))}
+        </View>
       </SettingsSection>
 
       <SettingsSection title="Напоминания">
@@ -367,7 +451,7 @@ export function SettingsScreen({ settings, onChange, onClose, onExport, onImport
             <View style={styles.chips}>
               {DIRECTIONS.map(direction => (
                 <Chip key={direction.id} label={direction.label} selected={textDirection === direction.id}
-                  onPress={() => { setTextDirection(direction.id); setTextError(''); }} />
+                  style={styles.directionChip} onPress={() => { setTextDirection(direction.id); setTextError(''); }} />
               ))}
             </View>
             {textError ? <Txt variant="small" color={theme.danger} accessibilityLiveRegion="polite">{textError}</Txt> : null}
@@ -383,10 +467,15 @@ export default SettingsScreen;
 
 const styles = StyleSheet.create({
   header: { flexDirection: 'row', alignItems: 'center', gap: 12, marginBottom: 8 },
+  quickLinks: { marginBottom: 20, paddingVertical: 2 },
+  quickLink: { flexDirection: 'row', alignItems: 'center', minHeight: 52, gap: 11 },
+  quickLinkPressed: { opacity: 0.72 },
+  quickLinkIcon: { width: 32, height: 32, borderRadius: 10, alignItems: 'center', justifyContent: 'center' },
   inlineIcon: { width: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center' },
   section: { gap: 8, marginBottom: 20 },
   panel: { gap: 12 },
   chips: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, alignItems: 'center' },
+  directionChip: { flexBasis: '47%', flexGrow: 1, minHeight: 44 },
   group: { gap: 10 },
   rule: { borderBottomWidth: StyleSheet.hairlineWidth },
   subheading: { fontWeight: '700', marginTop: 4 },

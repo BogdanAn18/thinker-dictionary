@@ -3,7 +3,7 @@ import * as Speech from 'expo-speech';
 import React, { useEffect, useRef, useState } from 'react';
 import { BackHandler, Pressable, StyleSheet, View } from 'react-native';
 import { getDueDates, getMastery, getPriority } from '../learning';
-import { DIRECTIONS, directionFor, languageName, makeId, normalizeTerm, type AppData, type Word } from '../model';
+import { DIRECTIONS, directionFor, enabledDirections, languageName, makeId, normalizeTerm, type AppData, type Word } from '../model';
 import { openUrl } from '../services/search';
 import { Button, Chip, Icon, IconButton, Input, Page, Panel, Txt, useTheme } from '../ui';
 
@@ -222,6 +222,7 @@ export function WordScreen({ data, word, isNew, onClose, onSave, onDelete, onErr
   }
 
   const definitions = draft.definitions.length ? draft.definitions : [''];
+  const visibleDirections = enabledDirections(data.settings);
 
   return (
     <View style={styles.editor}>
@@ -234,7 +235,8 @@ export function WordScreen({ data, word, isNew, onClose, onSave, onDelete, onErr
         <View style={styles.detail}>
           <Txt variant="title" accessibilityRole="header">{isNew ? 'Новое слово' : 'Редактировать'}</Txt>
           <View style={styles.wrap}>
-            {DIRECTIONS.map(direction => (
+            {DIRECTIONS.filter(direction => direction.id === draft.directionId
+              || visibleDirections.some(visible => visible.id === direction.id)).map(direction => (
               <Chip key={direction.id} label={direction.label} selected={direction.id === draft.directionId}
                 onPress={() => field('directionId', direction.id)} />
             ))}
