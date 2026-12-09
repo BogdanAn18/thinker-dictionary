@@ -5,11 +5,13 @@
 <h1 align="center">📖 Лексикон</h1>
 <p align="center"><strong>Личный словарь для тех, кто хочет запоминать слова из книг, фильмов и статей.</strong></p>
 <p align="center">
-  <a href="https://github.com/BogdanAn18/thinker-dictionary/releases/latest/download/lexicon-android.apk"><strong>⬇️ Скачать APK для Android</strong></a>
+  <a href="https://github.com/BogdanAn18/thinker-dictionary/releases/latest/download/lexicon-android.apk"><strong>⬇️ Скачать стабильный APK для Android</strong></a>
   ·
   <a href="https://github.com/BogdanAn18/thinker-dictionary/releases/latest">📦 Последний релиз</a>
 </p>
 <p align="center">Android 7.0+ · Без регистрации · Без рекламы · Словарь и тренировки офлайн</p>
+
+> Ниже показана версия **1.2.0**, подготовленная для RuStore. В GitHub Releases пока доступна стабильная **1.1.0**.
 
 Встретили выразительное слово или наконец разобрались в термине? Сохраните его вместе с контекстом. Лексикон подскажет, когда его повторить, и поможет вспомнить значение без подсказки.
 
@@ -40,7 +42,7 @@ Pro открывает два дополнительных набора — **«
 
 1. Скачайте [`lexicon-android.apk`](https://github.com/BogdanAn18/thinker-dictionary/releases/latest/download/lexicon-android.apk) и откройте файл на Android.
 2. Чтобы перенести заметки, откройте **Настройки → Данные → Импорт текста**. Вставьте текст или выберите TXT, затем подтвердите предпросмотр.
-3. Откройте **Наборы карточек → Каталог**, выберите бесплатный набор и начните занятие.
+3. В версии 1.2.0 откройте **Наборы карточек → Каталог**, выберите бесплатный набор и начните занятие.
 
 Например, такую строку Лексикон превратит в карточку.
 

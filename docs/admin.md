@@ -8,7 +8,7 @@
 | `rustore-sandbox` | `app.slovnik.dictionary.sandbox` | Отдельная карточка в RuStore для тестовой оплаты. Ставится рядом с обычным приложением. |
 | `rustore-production` | `app.slovnik.dictionary` | Публикация в RuStore и разовая покупка Pro. |
 
-Файл APK опубликован в релизе GitHub. Валидность платёжного сценария проверяется отдельно на устройстве с RuStore и товаром из вашей консоли. [Релизы](https://github.com/BogdanAn18/thinker-dictionary/releases)
+Стабильные APK доступны на странице релизов. Для проверки 1.2.0 без оплаты выберите успешный запуск **Android APK** во вкладке Actions, скачайте архив **lexicon-android** и извлеките `lexicon-android.apk`. Платёжный сценарий проверяется отдельно на устройстве с RuStore и товаром из вашей консоли. [Релизы](https://github.com/BogdanAn18/thinker-dictionary/releases) · [Сборки Android](https://github.com/BogdanAn18/thinker-dictionary/actions/workflows/android.yml)
 
 ## 1. Проверка Pro без оплаты
 
