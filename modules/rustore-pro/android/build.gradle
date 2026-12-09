@@ -1,0 +1,30 @@
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+
+group = 'app.slovnik.rustore'
+version = '1.0.0'
+
+def billingEnabled = providers.gradleProperty('lexicon.rustore.enabled').orNull == 'true'
+
+android {
+  namespace 'app.slovnik.rustore'
+
+  sourceSets.main.java.srcDir(billingEnabled ? 'src/billing/java' : 'src/free/java')
+}
+
+if (billingEnabled) {
+  repositories {
+    maven {
+      url = uri('https://artifactory-external.vkpartner.ru/artifactory/maven')
+      content {
+        includeGroupByRegex('ru\\.rustore(\\..*)?')
+      }
+    }
+  }
+
+  dependencies {
+    implementation 'ru.rustore.sdk:billingclient:10.0.0'
+  }
+}
