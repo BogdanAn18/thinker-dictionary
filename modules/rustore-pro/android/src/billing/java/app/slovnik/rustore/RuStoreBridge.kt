@@ -4,17 +4,21 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
 import ru.rustore.sdk.billingclient.RuStoreBillingClient
 import ru.rustore.sdk.billingclient.RuStoreBillingClientFactory
+import ru.rustore.sdk.billingclient.model.product.Product
 import ru.rustore.sdk.billingclient.model.product.ProductType
 import ru.rustore.sdk.billingclient.model.purchase.PaymentResult
 import ru.rustore.sdk.billingclient.model.purchase.Purchase
 import ru.rustore.sdk.billingclient.model.purchase.PurchaseAvailabilityResult
 import ru.rustore.sdk.billingclient.model.purchase.PurchaseState
 import java.util.UUID
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
 
 private const val META_PREFIX = "app.slovnik.dictionary.rustore."
 private const val SDK_TIMEOUT = 20_000L
@@ -61,10 +65,10 @@ internal class RuStoreBridge(private val context: Context) {
     try {
       withTimeoutOrNull(SDK_TIMEOUT) {
         val sdk = client(context, activeConfig)
-        if (!sdk.userInfo.getAuthorizationStatus().await().authorized) {
+        if (!isAuthorized(sdk)) {
           return@withTimeoutOrNull cachedOrUnavailable(SIGN_IN)
         }
-        val owned = sdk.purchases.getPurchases().await().firstOrNull { it.matches(activeConfig) }
+        val owned = getPurchases(sdk).firstOrNull { it.matches(activeConfig) }
         if (owned != null) {
           verifyAndCache(requireNotNull(owned.purchaseId))
         } else {
@@ -93,11 +97,13 @@ internal class RuStoreBridge(private val context: Context) {
         return declined("unavailable", availability["message"] as? String ?: STORE_UNAVAILABLE)
       }
       val orderId = UUID.randomUUID().toString()
-      val payment = sdk.purchases.purchaseProduct(
-        productId = activeConfig.productId,
-        orderId = orderId,
-        developerPayload = activeConfig.payload,
-      ).await()
+      val payment = storeRequest<PaymentResult> { success, failure ->
+        sdk.purchases.purchaseProduct(
+          productId = activeConfig.productId,
+          orderId = orderId,
+          developerPayload = activeConfig.payload,
+        ).addOnSuccessListener { success(it) }.addOnFailureListener { failure(it) }
+      }
       when (payment) {
         is PaymentResult.Success -> finishPayment(sdk, activeConfig, payment)
         is PaymentResult.Cancelled -> {
@@ -117,14 +123,23 @@ internal class RuStoreBridge(private val context: Context) {
   }
 
   private suspend fun checkStoreProduct(sdk: RuStoreBillingClient, activeConfig: StoreConfig): BillingResult {
-    if (sdk.purchases.checkPurchasesAvailability().await() !is PurchaseAvailabilityResult.Available) {
+    val available = storeRequest<Boolean> { success, failure ->
+      sdk.purchases.checkPurchasesAvailability()
+        .addOnSuccessListener { success(it is PurchaseAvailabilityResult.Available) }
+        .addOnFailureListener { failure(it) }
+    }
+    if (!available) {
       return availability(mode, "unavailable", STORE_UNAVAILABLE)
     }
-    if (!sdk.userInfo.getAuthorizationStatus().await().authorized) {
+    if (!isAuthorized(sdk)) {
       return availability(mode, "unavailable", SIGN_IN)
     }
-    val product = sdk.products.getProducts(listOf(activeConfig.productId)).await().firstOrNull {
-      it.productId == activeConfig.productId && it.productType == ProductType.NON_CONSUMABLE
+    val product = storeRequest<Product?> { success, failure ->
+      sdk.products.getProducts(listOf(activeConfig.productId)).addOnSuccessListener { products ->
+        success(products.firstOrNull {
+          it.productId == activeConfig.productId && it.productType == ProductType.NON_CONSUMABLE
+        })
+      }.addOnFailureListener { failure(it) }
     }
     val price = product?.priceLabel?.takeIf(String::isNotBlank)
     return if (price == null) {
@@ -140,7 +155,10 @@ internal class RuStoreBridge(private val context: Context) {
     }
     val purchaseId = payment.purchaseId?.takeIf(String::isNotBlank) ?: return declined("pending", PENDING)
     val confirmed = withTimeoutOrNull(SDK_TIMEOUT) {
-      sdk.purchases.getPurchaseInfo(purchaseId).await()
+      storeRequest<Purchase> { success, failure ->
+        sdk.purchases.getPurchaseInfo(purchaseId)
+          .addOnSuccessListener { success(it) }.addOnFailureListener { failure(it) }
+      }
     }
     if (confirmed == null || confirmed.purchaseId != purchaseId || !confirmed.matches(activeConfig)) {
       return declined("pending", PENDING)
@@ -158,11 +176,14 @@ internal class RuStoreBridge(private val context: Context) {
   private suspend fun discardUnpaidPurchase(sdk: RuStoreBillingClient, activeConfig: StoreConfig, orderId: String) {
     try {
       withTimeoutOrNull(SDK_TIMEOUT) {
-        val purchaseId = sdk.purchases.getPurchases().await().firstOrNull {
+        val purchaseId = getPurchases(sdk).firstOrNull {
           it.orderId == orderId && it.matchesProduct(activeConfig) &&
             (it.purchaseState == PurchaseState.CREATED || it.purchaseState == PurchaseState.INVOICE_CREATED)
         }?.purchaseId
-        if (purchaseId != null) sdk.purchases.deletePurchase(purchaseId).await()
+        if (purchaseId != null) storeRequest<Unit> { success, failure ->
+          sdk.purchases.deletePurchase(purchaseId)
+            .addOnSuccessListener { success(Unit) }.addOnFailureListener { failure(it) }
+        }
       }
     } catch (error: CancellationException) {
       throw error
@@ -186,6 +207,15 @@ internal class RuStoreBridge(private val context: Context) {
 
   private fun declined(status: String, message: String) = purchaseResult(status, getProEntitlement(), message)
 
+  private suspend fun isAuthorized(sdk: RuStoreBillingClient): Boolean = storeRequest { success, failure ->
+    sdk.userInfo.getAuthorizationStatus()
+      .addOnSuccessListener { success(it.authorized) }.addOnFailureListener { failure(it) }
+  }
+
+  private suspend fun getPurchases(sdk: RuStoreBillingClient): List<Purchase> = storeRequest { success, failure ->
+    sdk.purchases.getPurchases().addOnSuccessListener { success(it) }.addOnFailureListener { failure(it) }
+  }
+
   companion object {
     @Volatile private var instance: RuStoreBillingClient? = null
 
@@ -206,6 +236,11 @@ internal class RuStoreBridge(private val context: Context) {
     }
   }
 }
+
+private suspend fun <T> storeRequest(register: ((T) -> Unit, (Throwable) -> Unit) -> Unit): T =
+  suspendCancellableCoroutine { continuation ->
+    register({ continuation.resume(it) }, { continuation.resumeWithException(it) })
+  }
 
 private data class StoreConfig(val mode: String, val consoleId: String, val productId: String, val scheme: String) {
   val payload: String get() = "lexicon-pro-v1/$mode/$consoleId"
